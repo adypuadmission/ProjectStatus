@@ -408,3 +408,17 @@ select[multiple]{padding:6px}
 .sec-head#list h3{font-size:17px}
 @media (max-width:1100px){.tiles{grid-template-columns:repeat(3,1fr)}}
 @media (max-width:600px){.tiles{grid-template-columns:repeat(2,1fr)}.tile b{font-size:28px}.sum-head h1{font-size:21px}.toolbar.simple .search{width:100%}}
+
+/* ===== v9: accounts ===== */
+.badge{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--gold);color:#7a1017;font:700 11px var(--font);margin-left:4px;vertical-align:1px}
+.or{display:flex;align-items:center;gap:10px;margin:18px 0 12px;color:var(--muted);font-size:12px}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
+.center{text-align:center}
+.fp{position:absolute;right:0;top:0;font-weight:500}
+.auth-card label{position:relative}
+.otp{font:600 24px var(--mono)!important;letter-spacing:10px;text-align:center}
+.pending-card{border:2px solid var(--gold);margin-bottom:18px;background:linear-gradient(180deg,#fffbeb,var(--card) 60%)}
+[data-theme=dark] .pending-card{background:var(--card)}
+.req{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line-soft);flex-wrap:wrap}
+.req .grow small{display:block}
+.req-act{display:flex;gap:8px;margin:0} .req-act select{width:auto} .req form{margin:0}

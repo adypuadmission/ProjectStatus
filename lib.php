@@ -45,6 +45,10 @@ function ensure_schema(PDO $pdo): void {
     try { $pdo->query('SELECT expected_date FROM pp_projects LIMIT 1'); } catch (Throwable $e) {
         $pdo->exec('ALTER TABLE pp_projects ADD COLUMN expected_date VARCHAR(10)');
     }
+    try { $pdo->query('SELECT approval, otp_hash, otp_expires, note FROM pp_users LIMIT 1'); } catch (Throwable $e) {
+        foreach (["approval VARCHAR(10) DEFAULT 'approved'", "otp_hash VARCHAR(255) DEFAULT ''", 'otp_expires VARCHAR(19)', "note VARCHAR(300) DEFAULT ''"] as $col)
+            try { $pdo->exec("ALTER TABLE pp_users ADD COLUMN $col"); } catch (Throwable $e2) {}
+    }
 }
 function base_schema(string $pk, string $eng): array {
     return [
@@ -106,7 +110,7 @@ const CATEGORIES = ['Academic','Research','Infrastructure','Accreditation','Admi
 /* ---------------- Auth ---------------- */
 function user() {
     static $u = false;
-    if ($u === false) $u = !empty($_SESSION['uid']) ? one('SELECT * FROM pp_users WHERE id=? AND active=1', [$_SESSION['uid']]) : null;
+    if ($u === false) $u = !empty($_SESSION['uid']) ? one("SELECT * FROM pp_users WHERE id=? AND active=1 AND approval='approved'", [$_SESSION['uid']]) : null;
     return $u;
 }
 function require_login() {
@@ -171,10 +175,28 @@ function mail_wrap(string $title, string $body): string {
 function mail_credentials(array $u, string $pass): bool {
     $body = '<p>Dear ' . h($u['name']) . ',</p><p>You have been given access to the <b>ADYPU Project Pulse</b> dashboard to report the status of the projects assigned to you.</p>'
         . '<table style="background:#fef2f2;border-radius:10px;padding:12px 16px;margin:12px 0"><tr><td>Login link</td><td><b><a href="' . h(APP_URL) . '/login.php">' . h(APP_URL) . '/login.php</a></b></td></tr>'
-        . '<tr><td>Email</td><td><b>' . h($u['email']) . '</b></td></tr><tr><td>Temporary password</td><td><b style="font-family:monospace;font-size:15px">' . h($pass) . '</b></td></tr></table>'
-        . '<p>You will be asked to set your own password the first time you sign in. Please post an update at least once a week.</p>';
+        . '<tr><td>Email</td><td><b>' . h($u['email']) . '</b></td></tr><tr><td>One-time password</td><td><b style="font-family:monospace;font-size:15px">' . h($pass) . '</b></td></tr></table>'
+        . '<p>This one-time password works only for your first sign-in. You will then set your own password. Please post a project update at least once a week.</p>';
     return send_mail($u['email'], 'Your login for ADYPU Project Pulse', mail_wrap('Your project status login', $body));
 }
+function mail_otp(array $u, string $code): bool {
+    $body = '<p>Dear ' . h($u['name']) . ',</p><p>Use this one-time code to reset your ADYPU Project Pulse password:</p>'
+        . '<p style="font:700 30px/1 monospace;letter-spacing:8px;background:#fef2f2;color:#99151F;padding:16px 20px;border-radius:12px;text-align:center">' . h($code) . '</p>'
+        . '<p>The code is valid for 15 minutes. If you did not ask for this, you can ignore this email.</p>';
+    return send_mail($u['email'], 'Password reset code: ' . $code, mail_wrap('Reset your password', $body));
+}
+function mail_approved(array $u): bool {
+    $body = '<p>Dear ' . h($u['name']) . ',</p><p>Your account request for <b>ADYPU Project Pulse</b> has been <b style="color:#15803d">approved</b>. You can now sign in with your email and the password you chose.</p>'
+        . '<p><a href="' . h(APP_URL) . '/login.php" style="background:#C21B27;color:#fff;padding:10px 18px;border-radius:999px;text-decoration:none;display:inline-block">Sign in</a></p>';
+    return send_mail($u['email'], 'Your ADYPU Project Pulse account is approved', mail_wrap('Account approved', $body));
+}
+function mail_admin_new_request(array $u): bool {
+    $body = '<p>A new account request is waiting for your approval:</p><p style="background:#fef2f2;padding:12px 16px;border-radius:10px"><b>' . h($u['name']) . '</b><br>'
+        . h($u['email']) . '<br>' . h($u['designation']) . ' · ' . h($u['school']) . ($u['note'] ? '<br><i>' . h($u['note']) . '</i>' : '') . '</p>'
+        . '<p><a href="' . h(APP_URL) . '/admin.php?tab=people" style="background:#C21B27;color:#fff;padding:10px 18px;border-radius:999px;text-decoration:none;display:inline-block">Review request</a></p>';
+    return send_mail(ADMIN_EMAIL, 'New account request: ' . $u['name'], mail_wrap('New account request', $body));
+}
+function pending_count(): int { return (int)(one("SELECT COUNT(*) c FROM pp_users WHERE approval='pending'")['c'] ?? 0); }
 
 /* ---------------- Project intelligence ---------------- */
 /* Every project gets: time used %, schedule gap, velocity, forecast finish, slip days,
@@ -293,13 +315,13 @@ function page_head(string $title, string $active = '') {
     $u = user();
     $nav = [['index.php', 'Dashboard', 'dash']];
     if ($u) $nav[] = ['mine.php', 'My projects', 'mine'];
-    if (is_admin()) $nav[] = ['admin.php', 'Admin', 'admin'];
+    if (is_admin()) { $pc = pending_count(); $nav[] = ['admin.php' . ($pc ? '?tab=people' : ''), 'Admin' . ($pc ? ' <span class="badge">' . $pc . '</span>' : ''), 'admin']; }
     ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title><?= h($title) ?> · <?= h(APP_NAME) ?></title>
 <meta name="description" content="Live status of every ADYPU project: progress, responsible person, deadline and photos.">
 <link rel="icon" href="assets/img/crest.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/pulse.css?v=8">
+<link rel="stylesheet" href="assets/pulse.css?v=9">
 <script>try{if(localStorage.getItem('pp-theme')==='dark')document.documentElement.dataset.theme='dark'}catch(e){}</script>
 </head><body>
 <header class="top">

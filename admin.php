@@ -53,10 +53,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($p) {
             $pass = gen_password();
             q('UPDATE pp_users SET password_hash=?, must_change=1 WHERE id=?', [password_hash($pass, PASSWORD_DEFAULT), $p['id']]);
-            mail_credentials($p, $pass) ? flash('New login emailed to ' . h($p['email']) . '.')
+            mail_credentials($p, $pass) ? flash('New one-time password emailed to ' . h($p['email']) . '.')
                 : flash('Password reset, but email failed (' . h($GLOBALS['mail_error']) . '). Share manually: <code class="copy">' . h($pass) . '</code>', 'warn');
         }
         go('admin.php?tab=people');
+    }
+    if ($act === 'approve') {
+        $p = one("SELECT * FROM pp_users WHERE id=? AND approval='pending'", [(int)$_POST['uid']]);
+        if ($p) {
+            $role = in_array($_POST['role'] ?? '', ['member', 'viewer', 'admin'], true) ? $_POST['role'] : 'member';
+            q("UPDATE pp_users SET approval='approved', active=1, role=? WHERE id=?", [$role, $p['id']]);
+            mail_approved($p) ? flash(h($p['name']) . ' approved and informed by email.') : flash(h($p['name']) . ' approved. (Email could not be sent; please let them know they can sign in.)', 'warn');
+        }
+        go('admin.php?tab=people');
+    }
+    if ($act === 'reject') {
+        q("DELETE FROM pp_users WHERE id=? AND approval='pending'", [(int)$_POST['uid']]);
+        flash('Request rejected.'); go('admin.php?tab=people');
     }
     if ($act === 'role') { if ((int)$_POST['uid'] !== (int)$u['id']) q('UPDATE pp_users SET role=? WHERE id=?', [in_array($_POST['role'], ['admin', 'viewer', 'member'], true) ? $_POST['role'] : 'member', (int)$_POST['uid']]); go('admin.php?tab=people'); }
     if ($act === 'toggle_active') { if ((int)$_POST['uid'] !== (int)$u['id']) q('UPDATE pp_users SET active=1-active WHERE id=?', [(int)$_POST['uid']]); go('admin.php?tab=people'); }
@@ -109,7 +122,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$people = all('SELECT u.*, (SELECT COUNT(*) FROM pp_projects p WHERE p.owner_id=u.id) n FROM pp_users u ORDER BY u.active DESC, u.name');
+$people = all("SELECT u.*, (SELECT COUNT(*) FROM pp_projects p WHERE p.owner_id=u.id) n FROM pp_users u WHERE COALESCE(u.approval,'approved')='approved' ORDER BY u.active DESC, u.name");
+$pending = all("SELECT * FROM pp_users WHERE approval='pending' ORDER BY created_at");
 $edit = isset($_GET['edit']) ? one('SELECT * FROM pp_projects WHERE id=?', [(int)$_GET['edit']]) : null;
 $editMembers = $edit ? array_column(all('SELECT user_id FROM pp_members WHERE project_id=?', [$edit['id']]), 'user_id') : [];
 page_head('Admin', 'admin');
@@ -117,7 +131,7 @@ page_head('Admin', 'admin');
 <div class="tabs">
   <a href="?tab=projects" class="<?= $tab === 'projects' ? 'on' : '' ?>">Projects</a>
   <a href="?tab=project" class="<?= $tab === 'project' ? 'on' : '' ?>"><?= $edit ? 'Edit project' : '+ New project' ?></a>
-  <a href="?tab=people" class="<?= $tab === 'people' ? 'on' : '' ?>">People &amp; logins</a>
+  <a href="?tab=people" class="<?= $tab === 'people' ? 'on' : '' ?>">People &amp; logins<?= $pending ? ' <span class="badge">' . count($pending) . '</span>' : '' ?></a>
 </div>
 
 <?php if ($tab === 'projects'): $list = all('SELECT p.*, o.name owner_name, (SELECT MAX(created_at) FROM pp_nudges n WHERE n.project_id=p.id) last_nudge FROM pp_projects p LEFT JOIN pp_users o ON o.id=p.owner_id ORDER BY p.created_at DESC'); ?>
@@ -169,9 +183,25 @@ page_head('Admin', 'admin');
 </form>
 
 <?php else: ?>
+<?php if ($pending): ?>
+<div class="card pending-card">
+  <div class="card-head"><h3>🔔 Account requests waiting for approval</h3><span class="muted small"><?= count($pending) ?> pending</span></div>
+  <?php foreach ($pending as $pp): ?>
+    <div class="req">
+      <span class="av"><?= h(initials($pp['name'])) ?></span>
+      <div class="grow"><b><?= h($pp['name']) ?></b> <small class="muted"><?= h($pp['email']) ?> · <?= h($pp['designation']) ?> · <?= h($pp['school']) ?><?= $pp['phone'] ? ' · ' . h($pp['phone']) : '' ?></small>
+        <?php if ($pp['note']): ?><small>“<?= h($pp['note']) ?>”</small><?php endif; ?><small class="muted">Requested <?= ago($pp['created_at']) ?></small></div>
+      <form method="post" class="req-act"><?= csrf_field() ?><input type="hidden" name="action" value="approve"><input type="hidden" name="uid" value="<?= $pp['id'] ?>">
+        <select name="role"><option value="member">Member: updates own projects</option><option value="viewer">Viewer: sees all</option><option value="admin">Admin</option></select>
+        <button class="btn-red">✓ Approve</button></form>
+      <form method="post" onsubmit="return confirm('Reject this request?')"><?= csrf_field() ?><input type="hidden" name="action" value="reject"><input type="hidden" name="uid" value="<?= $pp['id'] ?>"><button class="btn-mini danger">Reject</button></form>
+    </div>
+  <?php endforeach; ?>
+</div>
+<?php endif; ?>
 <section class="duo">
   <form method="post" class="card"><?= csrf_field() ?><input type="hidden" name="action" value="add_person">
-    <h3>Add a person</h3><p class="muted small">A temporary password is generated and emailed. They must change it at first sign-in.</p>
+    <h3>Add a person</h3><p class="muted small">They get an email with their login and a <b>one-time password</b>. At first sign-in they set their own password. People can also request an account themselves from the sign-in page.</p>
     <label>Name<input name="name" required></label>
     <label>Official email<input type="email" name="email" required></label>
     <div class="two"><label>School<select name="school"><?php foreach (SCHOOLS as $s): ?><option><?= h($s) ?></option><?php endforeach; ?></select></label>
@@ -195,7 +225,7 @@ page_head('Admin', 'admin');
           <select name="role" onchange="this.form.submit()" <?= $pp['id'] == $u['id'] ? 'disabled' : '' ?>><?php foreach (['member', 'viewer', 'admin'] as $r): ?><option <?= $pp['role'] === $r ? 'selected' : '' ?>><?= $r ?></option><?php endforeach; ?></select></form></td>
         <td class="mono"><?= (int)$pp['n'] ?></td>
         <td class="small muted"><?= $pp['last_login'] ? ago($pp['last_login']) : ($pp['must_change'] ? 'not yet' : '—') ?></td>
-        <td class="actions"><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="resend"><input type="hidden" name="uid" value="<?= $pp['id'] ?>"><button class="btn-mini" title="Generate a new password and email it">Resend login</button></form>
+        <td class="actions"><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="resend"><input type="hidden" name="uid" value="<?= $pp['id'] ?>"><button class="btn-mini" title="Email a new one-time password">Send new password</button></form>
           <?php if ($pp['id'] != $u['id']): ?><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="toggle_active"><input type="hidden" name="uid" value="<?= $pp['id'] ?>"><button class="btn-mini"><?= $pp['active'] ? 'Disable' : 'Enable' ?></button></form><?php endif; ?></td></tr>
     <?php endforeach; ?></tbody>
   </table>

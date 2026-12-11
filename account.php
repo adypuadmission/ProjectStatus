@@ -17,11 +17,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 page_head('My account');
 ?>
 <div class="card narrow">
-  <h2><?= $u['must_change'] ? 'Set your own password' : 'Change password' ?></h2>
+  <h2><?= $u['must_change'] ? 'Welcome! Set your own password' : 'Change password' ?></h2>
   <p class="muted"><?= h($u['name']) ?> · <?= h($u['email']) ?></p>
   <?php if ($err): ?><div class="flash bad"><?= h($err) ?></div><?php endif; ?>
   <form method="post"><?= csrf_field() ?>
-    <label><?= $u['must_change'] ? 'Temporary password (from email)' : 'Current password' ?><input type="password" name="cur" required></label>
+    <label><?= $u['must_change'] ? 'One-time password (from your email)' : 'Current password' ?><input type="password" name="cur" required></label>
     <label>New password<input type="password" name="p1" required minlength="8"></label>
     <label>Repeat new password<input type="password" name="p2" required minlength="8"></label>
     <label>Mobile (optional)<input name="phone" value="<?= h($u['phone']) ?>"></label>
