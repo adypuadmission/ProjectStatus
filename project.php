@@ -1,11 +1,11 @@
 <?php
 require __DIR__ . '/lib.php';
-$u = require_login();
+$u = user();
+if ($u && $u['must_change']) go('account.php');
 $id = (int)($_GET['id'] ?? $_POST['id'] ?? 0);
 $p = one('SELECT p.*, o.name owner_name, o.email owner_email, o.phone owner_phone, o.designation owner_desg FROM pp_projects p LEFT JOIN pp_users o ON o.id=p.owner_id WHERE p.id=?', [$id]);
 if (!$p) { http_response_code(404); page_head('Not found'); echo '<div class="card narrow"><h2>Project not found</h2><a href="index.php">← Back</a></div>'; page_foot(); exit; }
-$canEdit = can_update($p);
-if (!can_view_all() && !$canEdit) go('mine.php');
+$canEdit = $u ? can_update($p) : false;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $canEdit) {
     check_csrf();
@@ -17,13 +17,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $canEdit) {
         if ($status === 'Completed') $prog = 100;
         if ($prog === 100 && $status !== 'Completed' && !empty($_POST['mark_done'])) $status = 'Completed';
         $note = trim($_POST['note'] ?? '');
-        if ($note === '') { flash('Please write a short note on what was done.', 'bad'); go("project.php?id=$id#update"); }
+        $photos = array_filter((array)($_POST['photos'] ?? []));
+        if ($note === '' && !$photos) { flash('Please write one line on what was done, or add a photo.', 'bad'); go("project.php?id=$id#update"); }
+        if ($note === '') $note = 'Photo update';
         q('INSERT INTO pp_updates (project_id,user_id,progress,status,confidence,note,blockers,next_steps,help_needed,link,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
           [$id, $u['id'], $prog, $status, max(1, min(5, (int)($_POST['confidence'] ?? 3))), $note, trim($_POST['blockers'] ?? ''), trim($_POST['next_steps'] ?? ''),
            trim($_POST['help_needed'] ?? ''), trim($_POST['link'] ?? ''), now()]);
+        $upId = (int) db()->lastInsertId();
+        $nPh = $photos ? save_photos($id, (int)$u['id'], $upId, $photos, trim($_POST['caption'] ?? '')) : 0;
         q('UPDATE pp_projects SET progress=?, status=?, updated_at=?, last_update_at=?, completed_at=? WHERE id=?',
           [$prog, $status, now(), now(), $status === 'Completed' ? ($p['completed_at'] ?: now()) : null, $id]);
-        flash('Status update saved. Thank you!');
+        flash('Status update saved' . ($nPh ? " with $nPh photo" . ($nPh > 1 ? 's' : '') : '') . '. Thank you!');
         go("project.php?id=$id");
     }
     if ($act === 'toggle_ms') {
@@ -49,6 +53,9 @@ $a = analyse($p, $hist);
 $ms = all('SELECT * FROM pp_milestones WHERE project_id=? ORDER BY sort, due_date, id', [$id]);
 $team = all('SELECT us.name, us.email, us.designation FROM pp_members m JOIN pp_users us ON us.id=m.user_id WHERE m.project_id=?', [$id]);
 $last = $hist ? end($hist) : null;
+$photos = all('SELECT id, update_id, caption, created_at FROM pp_photos WHERE project_id=? ORDER BY id DESC', [$id]);
+$photosByUpdate = [];
+foreach ($photos as $ph) if ($ph['update_id']) $photosByUpdate[$ph['update_id']][] = $ph;
 $auto = $ms ? sync_progress_from_milestones($id) : null;
 
 /* progress-vs-plan chart */
@@ -76,7 +83,7 @@ function plan_chart(array $p, array $hist): string {
 
 page_head($p['title']);
 ?>
-<p class="crumbs"><a href="<?= can_view_all() ? 'index.php' : 'mine.php' ?>">← All projects</a></p>
+<p class="crumbs"><a href="index.php">← All projects</a></p>
 <section class="phead card">
   <div class="grow">
     <div class="eyebrow"><span class="code"><?= h($p['code']) ?></span> <?= h($p['school']) ?> · <?= h($p['category']) ?> · <span class="prio p-<?= strtolower($p['priority']) ?>"><?= h($p['priority']) ?> priority</span></div>
@@ -105,6 +112,16 @@ page_head($p['title']);
     <em><?= $p['status'] === 'Completed' ? 'Completed ' . fmt_date(substr($p['completed_at'] ?? '', 0, 10) ?: null) : ($a['forecast'] ? ($a['slip'] > 3 ? $a['slip'] . ' days after the deadline' : 'On or before the deadline') . ' · ' . round($a['velocity'], 1) . ' pts/day' : 'Needs two or more updates') ?></em></div>
 </section>
 
+<?php if ($photos): ?>
+<div class="sec-head"><h3>📸 Status photos</h3><span class="muted small"><?= count($photos) ?> photo<?= count($photos) > 1 ? 's' : '' ?> · tap to enlarge</span></div>
+<section class="wall">
+  <?php foreach ($photos as $ph): ?>
+    <a class="shot" href="photo.php?id=<?= $ph['id'] ?>" data-lightbox data-cap="<?= h(($ph['caption'] ?: $p['title']) . ' · ' . date('d M Y', strtotime($ph['created_at']))) ?>">
+      <img src="photo.php?id=<?= $ph['id'] ?>" alt="" loading="lazy"><span><b><?= h($ph['caption'] ?: 'Status photo') ?></b><small><?= date('d M Y', strtotime($ph['created_at'])) ?></small></span></a>
+  <?php endforeach; ?>
+</section>
+<?php endif; ?>
+
 <section class="duo wide-left">
   <div class="card">
     <div class="card-head"><h3>Progress vs plan</h3><span class="muted small">dashed = ideal straight line to the deadline</span></div>
@@ -129,26 +146,35 @@ page_head($p['title']);
 
   <div class="card">
     <?php if ($canEdit): ?>
-    <div class="card-head" id="update"><h3>Post weekly update</h3><span class="muted small">takes about a minute</span></div>
-    <form method="post" class="upd"><?= csrf_field() ?><input type="hidden" name="action" value="update"><input type="hidden" name="id" value="<?= $id ?>">
-      <label>Status
-        <div class="status-pick"><?php foreach (STATUSES as $s): ?><label class="pill-radio <?= status_class($s) ?>"><input type="radio" name="status" value="<?= $s ?>" <?= $p['status'] === $s ? 'checked' : '' ?>><span><?= $s ?></span></label><?php endforeach; ?></div></label>
-      <label>Completion <b class="mono" id="pv"><?= $auto ?? (int)$p['progress'] ?>%</b>
-        <input type="range" name="progress" min="0" max="100" step="5" value="<?= $auto ?? (int)$p['progress'] ?>" oninput="pv.textContent=this.value+'%'" <?= $ms ? 'disabled title="Calculated from milestones"' : '' ?>></label>
-      <label>How confident are you of meeting the deadline?
-        <div class="conf"><?php for ($c = 1; $c <= 5; $c++): ?><label><input type="radio" name="confidence" value="<?= $c ?>" <?= ($last['confidence'] ?? 3) == $c ? 'checked' : '' ?>><span><?= ['', '😟', '🙁', '😐', '🙂', '😄'][$c] ?></span></label><?php endfor; ?></div></label>
-      <label>What was done since the last update? *<textarea name="note" rows="3" required placeholder="e.g. Lab equipment installed; vendor invoice cleared"></textarea></label>
-      <label>Blockers / risks<textarea name="blockers" rows="2" placeholder="Anything stopping progress?"></textarea></label>
-      <label>Next steps<textarea name="next_steps" rows="2"></textarea></label>
-      <div class="two">
-        <label>Help needed from<input name="help_needed" placeholder="e.g. Registrar, IT, Accounts"></label>
-        <label>Evidence link<input type="url" name="link" placeholder="Drive / photo / report URL"></label>
-      </div>
+    <div class="card-head" id="update"><h3>Post this week’s update</h3><span class="muted small">3 quick steps</span></div>
+    <form method="post" class="upd" id="updForm"><?= csrf_field() ?><input type="hidden" name="action" value="update"><input type="hidden" name="id" value="<?= $id ?>">
+      <div class="step"><span class="num">1</span><div class="grow"><b>How is it going?</b>
+        <div class="status-pick"><?php foreach (['On track' => '🟢', 'At risk' => '🟠', 'Blocked' => '🔴', 'On hold' => '⏸', 'Not started' => '⚪', 'Completed' => '✅'] as $s => $ic): ?><label class="pill-radio <?= status_class($s) ?>"><input type="radio" name="status" value="<?= $s ?>" <?= $p['status'] === $s ? 'checked' : '' ?>><span><?= $ic ?> <?= $s ?></span></label><?php endforeach; ?></div></div></div>
+      <div class="step"><span class="num">2</span><div class="grow"><b>How much is done? <span class="mono big-pct" id="pv"><?= $auto ?? (int)$p['progress'] ?>%</span></b>
+        <input type="range" name="progress" min="0" max="100" step="5" value="<?= $auto ?? (int)$p['progress'] ?>" oninput="pv.textContent=this.value+'%'" <?= $ms ? 'disabled' : '' ?>>
+        <?php if ($ms): ?><small class="muted">Calculated from the milestones you tick on the left.</small><?php endif; ?></div></div>
+      <div class="step"><span class="num">3</span><div class="grow"><b>What was done? Add a photo if you have one</b>
+        <textarea name="note" rows="2" placeholder="One or two lines, e.g. Lab furniture installed, wiring 60% done"></textarea>
+        <label class="photo-drop"><input type="file" accept="image/*" multiple data-photos><span>📷 <b>Add photos</b> <small>Camera or gallery, up to 4. Resized automatically.</small></span></label>
+        <div class="previews" data-previews></div>
+        <input name="caption" placeholder="Photo caption (optional)" class="caption-in" hidden>
+      </div></div>
+      <details class="more"><summary>More details (optional)</summary>
+        <label>Any blocker?<textarea name="blockers" rows="2" placeholder="Anything stopping progress"></textarea></label>
+        <label>Next step<input name="next_steps"></label>
+        <div class="two"><label>Help needed from<input name="help_needed" placeholder="e.g. Accounts, IT"></label>
+          <label>Document link<input type="url" name="link" placeholder="Drive / report URL"></label></div>
+        <label>Confidence of meeting the deadline
+          <div class="conf"><?php for ($c = 1; $c <= 5; $c++): ?><label><input type="radio" name="confidence" value="<?= $c ?>" <?= ($last['confidence'] ?? 3) == $c ? 'checked' : '' ?>><span><?= ['', '😟', '🙁', '😐', '🙂', '😄'][$c] ?></span></label><?php endfor; ?></div></label>
+      </details>
       <button class="btn-red wide">Save update</button>
     </form>
     <?php else: ?>
       <div class="card-head"><h3>Contact</h3></div>
-      <p><b><?= h($p['owner_name']) ?></b><br><a href="mailto:<?= h($p['owner_email']) ?>"><?= h($p['owner_email']) ?></a><?= $p['owner_phone'] ? '<br>' . h($p['owner_phone']) : '' ?></p>
+      <div class="who big"><span class="av"><?= h(initials($p['owner_name'] ?? '?')) ?></span><div><b><?= h($p['owner_name'] ?? 'Unassigned') ?></b><small class="muted"><?= h($p['owner_desg']) ?> · <?= h($p['school']) ?></small></div></div>
+      <?php if ($u): ?><p><a href="mailto:<?= h($p['owner_email']) ?>"><?= h($p['owner_email']) ?></a><?= $p['owner_phone'] ? '<br>' . h($p['owner_phone']) : '' ?></p><?php endif; ?>
+      <?php if ($last): ?><h4 class="mini-h">Latest update · <?= ago($last['created_at']) ?></h4><p><?= nl2br(h($last['note'])) ?></p><?php if ($last['next_steps']): ?><p class="small"><b>Next:</b> <?= h($last['next_steps']) ?></p><?php endif; ?><?php endif; ?>
+      <?php if (!$u): ?><p class="small muted">Are you the project lead? <a href="login.php">Sign in</a> to post an update.</p><?php endif; ?>
     <?php endif; ?>
   </div>
 </section>
@@ -165,7 +191,8 @@ page_head($p['title']);
         <?php if ($hh['blockers']): ?><p class="blk"><b>Blocker:</b> <?= nl2br(h($hh['blockers'])) ?></p><?php endif; ?>
         <?php if ($hh['next_steps']): ?><p class="small"><b>Next:</b> <?= nl2br(h($hh['next_steps'])) ?></p><?php endif; ?>
         <?php if ($hh['help_needed']): ?><span class="chip warn">Help needed: <?= h($hh['help_needed']) ?></span><?php endif; ?>
-        <?php if ($hh['link']): ?><a class="chip" href="<?= h($hh['link']) ?>" target="_blank" rel="noopener">Evidence ↗</a><?php endif; ?>
+        <?php if ($hh['link']): ?><a class="chip" href="<?= h($hh['link']) ?>" target="_blank" rel="noopener">Document ↗</a><?php endif; ?>
+        <?php if (!empty($photosByUpdate[$hh['id']])): ?><div class="tl-photos"><?php foreach ($photosByUpdate[$hh['id']] as $ph): ?><a href="photo.php?id=<?= $ph['id'] ?>" data-lightbox data-cap="<?= h($ph['caption'] ?: $p['title']) ?>"><img src="photo.php?id=<?= $ph['id'] ?>" alt="" loading="lazy"></a><?php endforeach; ?></div><?php endif; ?>
       </li>
     <?php endforeach; if (!$hist): ?><li class="muted">No updates yet.</li><?php endif; ?>
   </ol>

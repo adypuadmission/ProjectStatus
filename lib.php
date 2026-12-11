@@ -27,9 +27,14 @@ function db(): PDO {
 }
 
 function ensure_schema(PDO $pdo): void {
-    try { $pdo->query('SELECT 1 FROM pp_users LIMIT 1'); return; } catch (Throwable $e) {}
     $pk  = DB_DRIVER === 'sqlite' ? 'INTEGER PRIMARY KEY AUTOINCREMENT' : 'INT AUTO_INCREMENT PRIMARY KEY';
     $eng = DB_DRIVER === 'sqlite' ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+    $big = DB_DRIVER === 'sqlite' ? 'TEXT' : 'MEDIUMTEXT';
+    try { $pdo->query('SELECT 1 FROM pp_photos LIMIT 1'); } catch (Throwable $e) {
+        $pdo->exec("CREATE TABLE pp_photos (id $pk, project_id INT NOT NULL, update_id INT, user_id INT, mime VARCHAR(30) DEFAULT 'image/jpeg',
+            data $big, caption VARCHAR(200) DEFAULT '', created_at VARCHAR(19))$eng");
+    }
+    try { $pdo->query('SELECT 1 FROM pp_users LIMIT 1'); return; } catch (Throwable $e) {}
     $sql = [
         "CREATE TABLE pp_users (id $pk, name VARCHAR(120) NOT NULL, email VARCHAR(160) NOT NULL UNIQUE,
             role VARCHAR(10) NOT NULL DEFAULT 'member', school VARCHAR(80) DEFAULT '', designation VARCHAR(120) DEFAULT '',
@@ -218,6 +223,25 @@ function sync_progress_from_milestones(int $pid): ?int {
     return (int) round($dn / $tot * 100);
 }
 
+/* Photos arrive as resized JPEG data URLs from the browser (see pulse.js). */
+function save_photos(int $pid, int $uid, ?int $updateId, array $urls, string $caption = ''): int {
+    $n = 0;
+    foreach (array_slice($urls, 0, 4) as $u) {
+        if (!preg_match('#^data:(image/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$#', (string)$u, $m)) continue;
+        if (strlen($m[2]) > 900000) continue;               // ~650 KB after decoding
+        if (@getimagesizefromstring(base64_decode($m[2])) === false) continue;
+        q('INSERT INTO pp_photos (project_id,update_id,user_id,mime,data,caption,created_at) VALUES (?,?,?,?,?,?,?)',
+          [$pid, $updateId, $uid, $m[1], $m[2], mb_substr($caption, 0, 200), now()]);
+        $n++;
+    }
+    return $n;
+}
+function cover_photos(): array {   // project_id => latest photo id
+    $out = [];
+    foreach (all('SELECT project_id, MAX(id) pid FROM pp_photos GROUP BY project_id') as $r) $out[$r['project_id']] = $r['pid'];
+    return $out;
+}
+
 function status_class(string $s): string {
     return ['Not started' => 'st-idle', 'On track' => 'st-ok', 'At risk' => 'st-warn', 'Blocked' => 'st-bad', 'On hold' => 'st-hold', 'Completed' => 'st-done'][$s] ?? 'st-idle';
 }
@@ -225,26 +249,29 @@ function status_class(string $s): string {
 /* ---------------- Layout ---------------- */
 function page_head(string $title, string $active = '') {
     $u = user();
-    $nav = [['index.php', 'Overview', 'overview'], ['index.php?view=runway', 'Runway', 'runway'], ['index.php?view=board', 'Board', 'board'], ['mine.php', 'My projects', 'mine']];
+    $nav = [['index.php', 'Dashboard', 'dash']];
+    if ($u) $nav[] = ['mine.php', 'My projects', 'mine'];
     if (is_admin()) $nav[] = ['admin.php', 'Admin', 'admin'];
     ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title><?= h($title) ?> · <?= h(APP_NAME) ?></title>
+<meta name="description" content="Live status of every ADYPU project: progress, responsible person, deadline and photos.">
+<link rel="icon" href="assets/img/crest.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/pulse.css?v=3">
+<link rel="stylesheet" href="assets/pulse.css?v=5">
 <script>try{if(localStorage.getItem('pp-theme')==='dark')document.documentElement.dataset.theme='dark'}catch(e){}</script>
 </head><body>
 <header class="top">
-  <a class="brand" href="index.php"><span class="logo"><img src="<?= h(LOGO_URL) ?>" alt="" onerror="this.parentNode.textContent='ADYPU'"></span><span>ADYPU Project Pulse</span></a>
-  <?php if ($u): ?>
+  <a class="brand" href="index.php"><span class="logo"><img src="<?= h(LOGO_URL) ?>" alt="ADYPU"></span><span>ADYPU Project Pulse</span></a>
   <nav class="mainnav"><?php foreach ($nav as [$href, $label, $key]): ?><a href="<?= $href ?>" class="<?= $active === $key ? 'on' : '' ?>"><?= $label ?></a><?php endforeach; ?></nav>
   <div class="top-right">
     <?php if (is_admin()): ?><a class="btn-white" href="admin.php?tab=project">+ New project</a><?php endif; ?>
     <button class="icon-btn" type="button" onclick="ppTheme()" title="Light / dark">◐</button>
+    <?php if ($u): ?>
     <details class="me"><summary><span class="av"><?= h(initials($u['name'])) ?></span></summary>
       <div class="menu"><b><?= h($u['name']) ?></b><small><?= h($u['email']) ?> · <?= h($u['role']) ?></small>
-        <a href="account.php">Change password</a><a href="<?= h(DAYBOOK_URL) ?>">Back to Daybook</a><a href="login.php?logout=1">Sign out</a></div></details>
+        <a href="mine.php">My projects</a><a href="account.php">Change password</a><a href="<?= h(DAYBOOK_URL) ?>">ADYPU Daybook</a><a href="login.php?logout=1">Sign out</a></div></details>
+    <?php else: ?><a class="btn-white" href="login.php">Project lead sign in</a><?php endif; ?>
   </div>
-  <?php endif; ?>
 </header>
 <main class="wrap">
 <?php if (DB_TEMP && is_admin()): ?><div class="flash warn"><b>Temporary storage:</b> data is kept only until the server restarts. Add the MySQL details (DB_HOST, DB_NAME, DB_USER, DB_PASS) in Render → Environment to make it permanent.</div><?php endif; ?>

@@ -91,7 +91,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     if ($act === 'delete_project') {
         $pid = (int)$_POST['pid'];
-        foreach (['pp_members', 'pp_milestones', 'pp_updates', 'pp_nudges'] as $t) q("DELETE FROM $t WHERE project_id=?", [$pid]);
+        foreach (['pp_members', 'pp_milestones', 'pp_updates', 'pp_nudges', 'pp_photos'] as $t) q("DELETE FROM $t WHERE project_id=?", [$pid]);
         q('DELETE FROM pp_projects WHERE id=?', [$pid]);
         flash('Project deleted.'); go('admin.php');
     }

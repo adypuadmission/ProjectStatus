@@ -1,13 +1,13 @@
 <?php
 require __DIR__ . '/lib.php';
-$u = require_login();
-$view = in_array($_GET['view'] ?? '', ['runway', 'board'], true) ? $_GET['view'] : 'overview';
+$u = user();
+if ($u && $u['must_change']) go('account.php');
+$view = in_array($_GET['view'] ?? '', ['table', 'runway', 'board'], true) ? $_GET['view'] : 'cards';
 
 /* ---------- filters ---------- */
 $f = ['school' => $_GET['school'] ?? '', 'status' => $_GET['status'] ?? '', 'owner' => $_GET['owner'] ?? '',
       'signal' => $_GET['signal'] ?? '', 'q' => trim($_GET['q'] ?? ''), 'scope' => $_GET['scope'] ?? 'active'];
 $where = []; $args = [];
-if (!can_view_all()) { $where[] = '(p.owner_id=? OR p.id IN (SELECT project_id FROM pp_members WHERE user_id=?))'; $args[] = $u['id']; $args[] = $u['id']; }
 if ($f['school'])  { $where[] = 'p.school=?'; $args[] = $f['school']; }
 if ($f['status'])  { $where[] = 'p.status=?'; $args[] = $f['status']; }
 if ($f['owner'])   { $where[] = 'p.owner_id=?'; $args[] = (int)$f['owner']; }
@@ -28,8 +28,7 @@ foreach ($projects as &$p) { $p['a'] = analyse($p, $hist[$p['id']] ?? []); $p['h
 if ($f['signal']) $projects = array_values(array_filter($projects, fn($p) => $p['a']['signal'] === $f['signal'] || ($f['signal'] === 'overdue' && $p['a']['overdue']) || ($f['signal'] === 'stale' && $p['a']['stale'])));
 
 /* ---------- portfolio numbers (all visible projects, ignoring scope filter) ---------- */
-$allVisible = can_view_all() ? all('SELECT p.*, o.name owner_name FROM pp_projects p LEFT JOIN pp_users o ON o.id=p.owner_id')
-                             : all('SELECT p.*, o.name owner_name FROM pp_projects p LEFT JOIN pp_users o ON o.id=p.owner_id WHERE p.owner_id=? OR p.id IN (SELECT project_id FROM pp_members WHERE user_id=?)', [$u['id'], $u['id']]);
+$allVisible = all('SELECT p.*, o.name owner_name FROM pp_projects p LEFT JOIN pp_users o ON o.id=p.owner_id');
 $allHist = [];
 foreach (all('SELECT project_id, progress, created_at FROM pp_updates ORDER BY created_at') as $r) $allHist[$r['project_id']][] = $r;
 $k = ['total' => 0, 'done' => 0, 'ontrack' => 0, 'risk' => 0, 'overdue' => 0, 'stale' => 0, 'prog' => 0, 'health' => 0, 'active' => 0, 'due7' => 0];
@@ -57,9 +56,10 @@ $attention = array_filter($allVisible, fn($p) => $p['status'] !== 'Completed' &&
 usort($attention, fn($x, $y) => $x['a']['health'] <=> $y['a']['health']);
 $attention = array_slice($attention, 0, 6);
 
-$owners = can_view_all() ? all("SELECT DISTINCT o.id, o.name FROM pp_projects p JOIN pp_users o ON o.id=p.owner_id ORDER BY o.name") : [];
+$owners = all("SELECT DISTINCT o.id, o.name FROM pp_projects p JOIN pp_users o ON o.id=p.owner_id ORDER BY o.name");
+$covers = cover_photos();
+$wall = all('SELECT ph.id, ph.caption, ph.created_at, p.id pid, p.title, us.name uname FROM pp_photos ph JOIN pp_projects p ON p.id=ph.project_id LEFT JOIN pp_users us ON us.id=ph.user_id ORDER BY ph.id DESC LIMIT 10');
 $activity = all('SELECT up.*, p.title, p.code, us.name uname FROM pp_updates up JOIN pp_projects p ON p.id=up.project_id LEFT JOIN pp_users us ON us.id=up.user_id'
-              . (can_view_all() ? '' : ' WHERE p.owner_id=' . (int)$u['id'] . ' OR p.id IN (SELECT project_id FROM pp_members WHERE user_id=' . (int)$u['id'] . ')')
               . ' ORDER BY up.created_at DESC LIMIT 8');
 
 function qs(array $over): string { $g = array_merge($_GET, $over); return '?' . http_build_query(array_filter($g, fn($v) => $v !== '' && $v !== null)); }
@@ -93,29 +93,32 @@ function health_dot(array $a): string {
     return '<span class="health ' . $c . '" title="' . h($tip) . '"><i style="--v:' . $a['health'] . '"></i>' . $a['health'] . '</span>';
 }
 
-page_head('Project status', $view === 'overview' ? 'overview' : $view);
+page_head('Project status', 'dash');
 ?>
 <!-- ======= toolbar ======= -->
 <form class="toolbar" method="get">
-  <?php if ($view !== 'overview'): ?><input type="hidden" name="view" value="<?= h($view) ?>"><?php endif; ?>
+  <div class="seg views">
+    <?php foreach (['cards' => '▦ Cards', 'table' => '☰ Table', 'runway' => '⇢ Timeline', 'board' => '▥ Board'] as $vk => $vl): ?>
+      <a href="<?= qs(['view' => $vk === 'cards' ? '' : $vk]) ?>" class="<?= $view === $vk ? 'on' : '' ?>"><?= $vl ?></a>
+    <?php endforeach; ?>
+  </div>
+  <?php if ($view !== 'cards'): ?><input type="hidden" name="view" value="<?= h($view) ?>"><?php endif; ?>
   <div class="seg">
     <?php foreach (['active' => 'Active', 'all' => 'All', 'done' => 'Completed'] as $sk => $sl): ?>
       <a href="<?= qs(['scope' => $sk]) ?>" class="<?= $f['scope'] === $sk ? 'on' : '' ?>"><?= $sl ?></a>
     <?php endforeach; ?>
   </div>
   <input class="search" type="search" name="q" placeholder="Search project, code, person…" value="<?= h($f['q']) ?>">
-  <?php if (can_view_all()): ?>
   <select name="school" onchange="this.form.submit()"><option value="">All schools</option><?php foreach (SCHOOLS as $s): ?><option <?= $f['school'] === $s ? 'selected' : '' ?>><?= h($s) ?></option><?php endforeach; ?></select>
   <select name="owner" onchange="this.form.submit()"><option value="">Anyone responsible</option><?php foreach ($owners as $o): ?><option value="<?= $o['id'] ?>" <?= $f['owner'] == $o['id'] ? 'selected' : '' ?>><?= h($o['name']) ?></option><?php endforeach; ?></select>
-  <?php endif; ?>
   <select name="status" onchange="this.form.submit()"><option value="">Any status</option><?php foreach (STATUSES as $s): ?><option <?= $f['status'] === $s ? 'selected' : '' ?>><?= $s ?></option><?php endforeach; ?></select>
   <input type="hidden" name="scope" value="<?= h($f['scope']) ?>">
   <div class="spacer"></div>
   <button type="button" class="btn-ghost" onclick="window.print()">⎙ Report / PDF</button>
-  <a class="btn-ghost" href="export.php<?= qs([]) ?>">⇩ Excel (CSV)</a>
+  <?php if ($u): ?><a class="btn-ghost" href="export.php">⇩ Excel (CSV)</a><?php endif; ?>
 </form>
 
-<?php if ($view === 'overview'): ?>
+<?php if ($view === 'cards'): ?>
 <!-- ======= pulse hero ======= -->
 <section class="hero">
   <div class="card pulse-card">
@@ -139,7 +142,7 @@ page_head('Project status', $view === 'overview' ? 'overview' : $view);
   </div>
 </section>
 
-<?php if (can_view_all() && $bySchool): ?>
+<?php if ($bySchool): ?>
 <div class="sec-head"><h3>Schools</h3><span class="muted small"><?= count($bySchool) ?> with projects</span></div>
 <section class="schools">
   <?php ksort($bySchool); foreach ($bySchool as $s => $b): $ap = round($b['prog'] / max(1, $b['n'])); ?>
@@ -153,6 +156,45 @@ page_head('Project status', $view === 'overview' ? 'overview' : $view);
 </section>
 <?php endif; ?>
 
+<?php if ($wall): ?>
+<div class="sec-head"><h3>📸 Latest from the field</h3><span class="muted small">photos posted with status updates</span></div>
+<section class="wall">
+  <?php foreach ($wall as $w): ?>
+    <a class="shot" href="photo.php?id=<?= $w['id'] ?>" data-lightbox data-cap="<?= h($w['title'] . ($w['caption'] ? ' — ' . $w['caption'] : '') . ' · ' . ($w['uname'] ?? '') . ' · ' . ago($w['created_at'])) ?>">
+      <img src="photo.php?id=<?= $w['id'] ?>" alt="<?= h($w['title']) ?>" loading="lazy">
+      <span><b><?= h($w['title']) ?></b><small><?= ago($w['created_at']) ?></small></span>
+    </a>
+  <?php endforeach; ?>
+</section>
+<?php endif; ?>
+
+<div class="sec-head"><h3>All projects</h3><span class="muted small"><?= count($projects) ?> shown · tap a card for full details</span></div>
+<section class="pgrid">
+  <?php foreach ($projects as $p): $a = $p['a']; $sig = ['healthy' => 'ok', 'watch' => 'warn', 'critical' => 'bad', 'done' => 'done'][$a['signal']]; ?>
+  <a class="card pcard" href="project.php?id=<?= $p['id'] ?>">
+    <div class="cover <?= isset($covers[$p['id']]) ? 'has-photo' : '' ?>" data-school="<?= h(mb_substr(preg_replace('/^School of /', '', $p['school'] ?: 'ADYPU'), 0, 1)) ?>">
+      <?php if (isset($covers[$p['id']])): ?><img src="photo.php?id=<?= $covers[$p['id']] ?>" alt="" loading="lazy"><?php endif; ?>
+      <span class="pill <?= status_class($p['status']) ?>"><?= h($p['status']) ?></span>
+      <span class="ringlet" style="--v:<?= (int)$p['progress'] ?>" data-sig="<?= $sig ?>"><b><?= (int)$p['progress'] ?><i>%</i></b></span>
+    </div>
+    <div class="pc-body">
+      <small class="muted"><?= h($p['school']) ?> · <?= h($p['category']) ?></small>
+      <h4><?= h($p['title']) ?></h4>
+      <span class="bar"><i style="width:<?= (int)$p['progress'] ?>%"></i><?php if ($a['time_used'] !== null && $p['status'] !== 'Completed'): ?><em style="left:<?= $a['time_used'] ?>%"></em><?php endif; ?></span>
+      <div class="pc-meta">
+        <span class="who"><span class="av sm"><?= h(initials($p['owner_name'] ?? '?')) ?></span><span><?= h($p['owner_name'] ?? 'Unassigned') ?></span></span>
+        <?php if ($p['status'] === 'Completed'): ?><span class="due ok">✓ Delivered</span>
+        <?php elseif ($a['days_left'] === null): ?><span class="due">No deadline</span>
+        <?php else: ?><span class="due <?= $a['overdue'] ? 'bad' : ($a['days_left'] <= DUE_SOON_DAYS ? 'warn' : '') ?>" title="Deadline <?= fmt_date($p['deadline']) ?>"><?= $a['overdue'] ? '⚠ ' . abs($a['days_left']) . ' d overdue' : '⏳ ' . $a['days_left'] . ' d left' ?></span><?php endif; ?>
+      </div>
+      <div class="pc-foot"><span>📅 <?= fmt_date($p['deadline']) ?></span><span class="<?= $a['stale'] ? 'bad' : '' ?>">Updated <?= ago($p['last_update_at']) ?></span></div>
+    </div>
+  </a>
+  <?php endforeach; if (!$projects): ?><div class="card empty" style="grid-column:1/-1">No projects to show yet.<?= is_admin() ? ' <a href="admin.php?tab=project">Add the first project →</a>' : '' ?></div><?php endif; ?>
+</section>
+<p class="hint small muted">The ring shows % complete. The thin dark mark on each bar shows how much of the time to the deadline has passed.</p>
+
+<?php elseif ($view === 'table'): ?>
 <section class="duo">
   <div class="card">
     <div class="card-head"><h3>Needs attention</h3><span class="muted small">lowest health first</span></div>

@@ -2,7 +2,7 @@
 require __DIR__ . '/lib.php';
 if (isset($_GET['logout'])) { session_destroy(); session_name('PP_SESS'); session_start(); flash('Signed out.'); go('login.php'); }
 if (!one('SELECT id FROM pp_users WHERE role=\'admin\' AND password_hash<>\'\'')) go('install.php');
-if (user()) go('index.php');
+if (user()) go('mine.php');
 
 $err = ''; $mode = $_GET['mode'] ?? 'login';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
