@@ -1,0 +1,24 @@
+rules_version = '2';
+// Paste this in Firebase Console -> Firestore Database -> Rules -> Publish
+service cloud.firestore {
+  match /databases/{db}/documents {
+
+    function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
+    function email()    { return request.auth.token.email.lower(); }
+    function isAdmin()  { return signedIn() && email() == 'associatedeanacademic@adypu.edu.in'; }
+    function isEditor() { return signedIn() && exists(/databases/$(db)/documents/editors/$(email())); }
+
+    // Everyone can see the dashboard; admin + editors can add/update; only admin deletes
+    match /projects/{id} {
+      allow read: if true;
+      allow create, update: if isAdmin() || isEditor();
+      allow delete: if isAdmin();
+    }
+
+    // List of people who have edit access (managed by admin only)
+    match /editors/{e} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+  }
+}

@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project Status Dashboard | ADYPU</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --navy:#14284b; --navy2:#1f3c6e; --accent:#f28c28; --bg:#f4f6fb; --card:#fff;
+    --text:#1d2433; --muted:#6b7488; --line:#e4e8f0;
+    --green:#1e9e62; --blue:#2f6fdf; --amber:#e39b12; --red:#d6453d; --grey:#8a93a6;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:Poppins,system-ui,sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
+  button{font-family:inherit;cursor:pointer}
+  header{background:linear-gradient(120deg,var(--navy),var(--navy2));color:#fff;padding:22px 5vw 70px}
+  .top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  .brand{display:flex;align-items:center;gap:14px}
+  .logo{width:46px;height:46px;border-radius:12px;background:var(--accent);display:grid;place-items:center;font-weight:700;font-size:20px}
+  .brand h1{font-size:22px;font-weight:600}
+  .brand p{font-size:13px;opacity:.8}
+  .userbox{display:flex;align-items:center;gap:10px;font-size:13px}
+  .btn{border:0;border-radius:10px;padding:9px 16px;font-size:14px;font-weight:500}
+  .btn-light{background:rgba(255,255,255,.15);color:#fff}
+  .btn-light:hover{background:rgba(255,255,255,.25)}
+  .btn-accent{background:var(--accent);color:#fff}
+  .btn-accent:hover{filter:brightness(1.05)}
+  .btn-ghost{background:#eef1f7;color:var(--text)}
+  .btn-danger{background:#fde8e7;color:var(--red)}
+  .updated{margin-top:14px;font-size:12px;opacity:.75}
+  main{padding:0 5vw 50px;margin-top:-48px}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}
+  .stat{background:var(--card);border-radius:16px;padding:16px 18px;box-shadow:0 4px 18px rgba(20,40,75,.07);cursor:pointer;border:2px solid transparent;transition:.15s}
+  .stat:hover{transform:translateY(-2px)}
+  .stat.active{border-color:var(--accent)}
+  .stat .n{font-size:28px;font-weight:700}
+  .stat .l{font-size:13px;color:var(--muted)}
+  .stat i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+  .bar-row{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:26px 0 14px;flex-wrap:wrap}
+  .bar-row h2{font-size:18px;font-weight:600}
+  .tools{display:flex;gap:10px;flex-wrap:wrap}
+  .search{border:1px solid var(--line);border-radius:10px;padding:9px 14px;font:inherit;font-size:14px;min-width:220px;background:#fff}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:16px}
+  .card{background:var(--card);border-radius:16px;padding:18px;box-shadow:0 4px 18px rgba(20,40,75,.06);border-top:4px solid var(--grey);display:flex;flex-direction:column;gap:10px}
+  .card-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+  .card h3{font-size:16px;font-weight:600;line-height:1.35}
+  .dept{font-size:12px;color:var(--muted)}
+  .pill{font-size:11.5px;font-weight:600;padding:4px 10px;border-radius:20px;white-space:nowrap}
+  .progress{height:9px;background:#edf0f6;border-radius:9px;overflow:hidden}
+  .progress div{height:100%;border-radius:9px;transition:width .4s}
+  .prow{display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted)}
+  .prow b{color:var(--text)}
+  .meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12.5px}
+  .meta span{color:var(--muted);display:block;font-size:11px}
+  .note{background:#f7f8fc;border-radius:10px;padding:9px 11px;font-size:13px;color:#3a4256}
+  .foot{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--muted)}
+  .foot button{font-size:12px;padding:5px 12px}
+  .empty{text-align:center;padding:50px 20px;color:var(--muted);background:#fff;border-radius:16px}
+  .demo{background:#fff4e5;color:#8a5300;font-size:13px;padding:9px 5vw;text-align:center}
+  /* modal */
+  .overlay{position:fixed;inset:0;background:rgba(15,25,45,.5);display:none;align-items:center;justify-content:center;padding:16px;z-index:20}
+  .overlay.show{display:flex}
+  .modal{background:#fff;border-radius:18px;width:100%;max-width:520px;max-height:92vh;overflow:auto;padding:24px}
+  .modal h3{font-size:18px;margin-bottom:4px}
+  .modal .sub{font-size:13px;color:var(--muted);margin-bottom:16px}
+  .f{display:flex;flex-direction:column;gap:5px;margin-bottom:12px}
+  .f label{font-size:12.5px;font-weight:500;color:#3a4256}
+  .f input,.f select,.f textarea{border:1px solid var(--line);border-radius:10px;padding:9px 12px;font:inherit;font-size:14px;width:100%}
+  .f textarea{min-height:70px;resize:vertical}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .actions{display:flex;justify-content:space-between;gap:10px;margin-top:8px}
+  .actions .r{display:flex;gap:10px;margin-left:auto}
+  .range-val{font-weight:600;color:var(--navy2)}
+  .ed-list{list-style:none;margin:10px 0 16px;border:1px solid var(--line);border-radius:12px}
+  .ed-list li{display:flex;justify-content:space-between;align-items:center;padding:9px 12px;font-size:13.5px;border-bottom:1px solid var(--line)}
+  .ed-list li:last-child{border:0}
+  .msg{font-size:13px;padding:9px 12px;border-radius:10px;margin-bottom:12px;display:none}
+  .msg.ok{display:block;background:#e7f6ee;color:#17714a}
+  .msg.err{display:block;background:#fde8e7;color:#a8312a}
+  footer{text-align:center;font-size:12px;color:var(--muted);padding:20px}
+  @media(max-width:520px){.two,.meta{grid-template-columns:1fr}.search{min-width:0;width:100%}.brand h1{font-size:18px}}
+</style>
+</head>
+<body>
+
+<div class="demo" id="demoBar" hidden>Demo mode: data is saved only in this browser. Add your Firebase settings in <b>firebase-config.js</b> to go live.</div>
+
+<header>
+  <div class="top">
+    <div class="brand">
+      <div class="logo">A</div>
+      <div><h1 id="siteTitle">Project Status Dashboard</h1><p id="siteSub">Ajeenkya D Y Patil University, Pune</p></div>
+    </div>
+    <div class="userbox" id="userBox"><button class="btn btn-light" id="loginBtn">Login to update</button></div>
+  </div>
+  <div class="updated" id="lastUpdated">Loading…</div>
+</header>
+
+<main>
+  <div class="stats" id="stats"></div>
+
+  <div class="bar-row">
+    <h2 id="listTitle">All Projects</h2>
+    <div class="tools">
+      <input class="search" id="search" placeholder="Search project, school or person…">
+      <button class="btn btn-ghost" id="editorsBtn" hidden>Manage access</button>
+      <button class="btn btn-accent" id="addBtn" hidden>+ Add project</button>
+    </div>
+  </div>
+
+  <div class="grid" id="grid"></div>
+</main>
+<footer>School of Engineering · ADYPU · Project Status</footer>
+
+<!-- Login -->
+<div class="overlay" id="loginModal"><div class="modal">
+  <h3>Login</h3>
+  <p class="sub">Enter your official email. We will send you a one-click login link (no password needed).</p>
+  <div class="msg" id="loginMsg"></div>
+  <div class="f"><label>Email</label><input id="loginEmail" type="email" placeholder="name@adypu.edu.in"></div>
+  <div class="actions"><div class="r">
+    <button class="btn btn-ghost" data-close>Cancel</button>
+    <button class="btn btn-accent" id="sendLinkBtn">Send login link</button>
+  </div></div>
+</div></div>
+
+<!-- Project form -->
+<div class="overlay" id="projModal"><div class="modal">
+  <h3 id="projTitle">Add project</h3>
+  <p class="sub">This information is shown to everyone on the dashboard.</p>
+  <div class="msg" id="projMsg"></div>
+  <div class="f"><label>Project name *</label><input id="pName"></div>
+  <div class="two">
+    <div class="f"><label>School / Department</label><input id="pDept" placeholder="e.g. School of Engineering"></div>
+    <div class="f"><label>Responsible person *</label><input id="pLead"></div>
+  </div>
+  <div class="two">
+    <div class="f"><label>Start date</label><input id="pStart" type="date"></div>
+    <div class="f"><label>Expected deadline *</label><input id="pDeadline" type="date"></div>
+  </div>
+  <div class="f"><label>Completion: <span class="range-val" id="pProgVal">0%</span></label><input id="pProg" type="range" min="0" max="100" step="5" value="0"></div>
+  <div class="f"><label>Status</label>
+    <select id="pStatus"><option>Not Started</option><option>On Track</option><option>At Risk</option><option>Delayed</option><option>Completed</option></select>
+  </div>
+  <div class="f"><label>Latest update / remarks</label><textarea id="pNote" placeholder="What was done, what is pending…"></textarea></div>
+  <div class="actions">
+    <button class="btn btn-danger" id="delBtn" hidden>Delete</button>
+    <div class="r"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-accent" id="saveBtn">Save</button></div>
+  </div>
+</div></div>
+
+<!-- Editors (admin) -->
+<div class="overlay" id="edModal"><div class="modal">
+  <h3>Manage access</h3>
+  <p class="sub">People in this list can log in and add or update projects. They get a login link by email.</p>
+  <div class="msg" id="edMsg"></div>
+  <div class="two" style="grid-template-columns:1fr auto;align-items:end">
+    <div class="f" style="margin:0"><label>Email</label><input id="edEmail" type="email" placeholder="name@adypu.edu.in"></div>
+    <button class="btn btn-accent" id="edAddBtn" style="height:41px">Give access</button>
+  </div>
+  <ul class="ed-list" id="edList"></ul>
+  <div class="actions"><div class="r"><button class="btn btn-ghost" data-close>Close</button></div></div>
+</div></div>
+
+<script type="module">
+import { firebaseConfig, ADMIN_EMAIL, SITE_TITLE, SITE_SUBTITLE } from "./firebase-config.js";
+
+const $ = id => document.getElementById(id);
+const ADMIN = ADMIN_EMAIL.trim().toLowerCase();
+const DEMO = !firebaseConfig.apiKey || firebaseConfig.apiKey.startsWith("PASTE");
+const STATUS = {
+  "Not Started": "var(--grey)", "On Track": "var(--blue)", "At Risk": "var(--amber)",
+  "Delayed": "var(--red)", "Completed": "var(--green)"
+};
+$("siteTitle").textContent = SITE_TITLE; $("siteSub").textContent = SITE_SUBTITLE;
+
+let user = null, projects = [], editors = [], filter = "All", editingId = null;
+
+/* ---------------- data layer: Firebase or demo ---------------- */
+let api;
+if (DEMO) {
+  $("demoBar").hidden = false;
+  const load = k => { try { return JSON.parse(localStorage.getItem(k)) || []; } catch { return []; } };
+  const keep = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+  const subs = { p: [], e: [], u: [] };
+  const emit = () => { subs.p.forEach(f => f(load("ps_projects"))); subs.e.forEach(f => f(load("ps_editors"))); };
+  api = {
+    onUser: f => { subs.u.push(f); const e = sessionStorage.getItem("ps_user"); f(e ? { email: e } : null); },
+    sendLink: async email => { sessionStorage.setItem("ps_user", email); subs.u.forEach(f => f({ email })); return "demo"; },
+    signOut: async () => { sessionStorage.removeItem("ps_user"); subs.u.forEach(f => f(null)); },
+    onProjects: f => { subs.p.push(f); f(load("ps_projects")); },
+    onEditors: f => { subs.e.push(f); f(load("ps_editors")); },
+    save: async p => { const a = load("ps_projects"); if (p.id) { const i = a.findIndex(x => x.id === p.id); a[i] = p; } else { p.id = Date.now().toString(36); a.push(p); } keep("ps_projects", a); emit(); },
+    remove: async id => { keep("ps_projects", load("ps_projects").filter(x => x.id !== id)); emit(); },
+    addEditor: async email => { const a = load("ps_editors"); if (!a.includes(email)) a.push(email); keep("ps_editors", a); emit(); },
+    removeEditor: async email => { keep("ps_editors", load("ps_editors").filter(x => x !== email)); emit(); }
+  };
+} else {
+  const V = "10.12.2", base = `https://www.gstatic.com/firebasejs/${V}/`;
+  const { initializeApp } = await import(base + "firebase-app.js");
+  const A = await import(base + "firebase-auth.js");
+  const F = await import(base + "firebase-firestore.js");
+  const app = initializeApp(firebaseConfig);
+  const auth = A.getAuth(app), db = F.getFirestore(app);
+  const pageUrl = location.origin + location.pathname;
+
+  // finish email-link login
+  if (A.isSignInWithEmailLink(auth, location.href)) {
+    let email = localStorage.getItem("ps_login_email");
+    if (!email) email = window.prompt("Please confirm your email to finish login:");
+    if (email) {
+      try { await A.signInWithEmailLink(auth, email.trim().toLowerCase(), location.href); }
+      catch (e) { alert("Login link expired or invalid. Please request a new one."); }
+      localStorage.removeItem("ps_login_email");
+    }
+    history.replaceState(null, "", pageUrl);
+  }
+  let unsubEd = null;
+  api = {
+    onUser: f => A.onAuthStateChanged(auth, f),
+    sendLink: async email => {
+      await A.sendSignInLinkToEmail(auth, email, { url: pageUrl, handleCodeInApp: true });
+      localStorage.setItem("ps_login_email", email);
+    },
+    signOut: () => A.signOut(auth),
+    onProjects: f => F.onSnapshot(F.collection(db, "projects"),
+      s => f(s.docs.map(d => ({ id: d.id, ...d.data() }))),
+      e => { console.error(e); $("lastUpdated").textContent = "Could not load data. Check Firebase settings."; }),
+    onEditors: f => { if (unsubEd) unsubEd(); unsubEd = F.onSnapshot(F.collection(db, "editors"), s => f(s.docs.map(d => d.id)), () => f([])); },
+    save: async p => { const { id, ...data } = p; id ? await F.setDoc(F.doc(db, "projects", id), data) : await F.addDoc(F.collection(db, "projects"), data); },
+    remove: id => F.deleteDoc(F.doc(db, "projects", id)),
+    addEditor: async email => {
+      await F.setDoc(F.doc(db, "editors", email), { addedBy: user.email, addedAt: new Date().toISOString() });
+      await A.sendSignInLinkToEmail(auth, email, { url: pageUrl, handleCodeInApp: true });
+    },
+    removeEditor: email => F.deleteDoc(F.doc(db, "editors", email))
+  };
+}
+
+/* ---------------- helpers ---------------- */
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const isAdmin = () => !!user && (DEMO || (user.email || "").toLowerCase() === ADMIN);
+const canEdit = () => !!user && (isAdmin() || editors.includes((user.email || "").toLowerCase()));
+const fmtDate = d => d ? new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—";
+const daysLeft = p => {
+  if (!p.deadline || p.status === "Completed") return "";
+  const t = new Date(); t.setHours(0,0,0,0);
+  const n = Math.round((new Date(p.deadline + "T00:00:00") - t) / 864e5);
+  return n < 0 ? `<b style="color:var(--red)">Overdue by ${-n} day${n === -1 ? "" : "s"}</b>` : n === 0 ? `<b style="color:var(--amber)">Due today</b>` : `${n} day${n === 1 ? "" : "s"} left`;
+};
+const show = (id, on = true) => $(id).classList.toggle("show", on);
+const msg = (id, text, ok) => { const m = $(id); m.textContent = text; m.className = "msg " + (text ? (ok ? "ok" : "err") : ""); };
+document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => b.closest(".overlay").classList.remove("show"));
+document.querySelectorAll(".overlay").forEach(o => o.onclick = e => { if (e.target === o) o.classList.remove("show"); });
+
+/* ---------------- render ---------------- */
+function renderStats() {
+  const count = s => projects.filter(p => p.status === s).length;
+  const avg = projects.length ? Math.round(projects.reduce((a, p) => a + (+p.progress || 0), 0) / projects.length) : 0;
+  const items = [["All", projects.length, "Total projects", "var(--navy2)"],
+    ...Object.keys(STATUS).map(s => [s, count(s), s, STATUS[s]]),
+    [null, avg + "%", "Average completion", "var(--accent)"]];
+  $("stats").innerHTML = items.map(([key, n, l, c]) =>
+    `<div class="stat ${key && filter === key ? "active" : ""}" ${key ? `data-f="${key}"` : ""}><div class="n" style="color:${c}">${n}</div><div class="l"><i style="background:${c}"></i>${l}</div></div>`).join("");
+  $("stats").querySelectorAll("[data-f]").forEach(el => el.onclick = () => { filter = el.dataset.f; render(); });
+}
+
+function render() {
+  renderStats();
+  const q = $("search").value.trim().toLowerCase();
+  const list = projects
+    .filter(p => filter === "All" || p.status === filter)
+    .filter(p => !q || [p.name, p.dept, p.lead, p.note].join(" ").toLowerCase().includes(q))
+    .sort((a, b) => (a.status === "Completed") - (b.status === "Completed") || (a.deadline || "9").localeCompare(b.deadline || "9"));
+  $("listTitle").textContent = filter === "All" ? "All Projects" : filter + " Projects";
+  const edit = canEdit();
+  $("grid").innerHTML = list.length ? list.map(p => {
+    const c = STATUS[p.status] || "var(--grey)";
+    return `<div class="card" style="border-top-color:${c}">
+      <div class="card-head"><div><h3>${esc(p.name)}</h3><div class="dept">${esc(p.dept || "")}</div></div>
+        <span class="pill" style="background:color-mix(in srgb, ${c} 14%, white);color:${c}">${esc(p.status)}</span></div>
+      <div><div class="prow"><span>Completion</span><b>${+p.progress || 0}%</b></div>
+        <div class="progress"><div style="width:${+p.progress || 0}%;background:${c}"></div></div></div>
+      <div class="meta"><div><span>Responsible</span>${esc(p.lead)}</div><div><span>Deadline</span>${fmtDate(p.deadline)}<br>${daysLeft(p)}</div></div>
+      ${p.note ? `<div class="note">${esc(p.note)}</div>` : ""}
+      <div class="foot"><span>${p.updatedAt ? "Updated " + new Date(p.updatedAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) + (p.updatedBy ? " · " + esc(p.updatedBy.split("@")[0]) : "") : ""}</span>
+        ${edit ? `<button class="btn btn-ghost" data-edit="${esc(p.id)}">Update</button>` : ""}</div>
+    </div>`;
+  }).join("") : `<div class="empty">${projects.length ? "No projects match this filter." : "No projects yet." + (edit ? " Click <b>+ Add project</b> to start." : "")}</div>`;
+  $("grid").querySelectorAll("[data-edit]").forEach(b => b.onclick = () => openProject(b.dataset.edit));
+
+  const latest = projects.map(p => p.updatedAt).filter(Boolean).sort().pop();
+  $("lastUpdated").textContent = latest ? "Last updated: " + new Date(latest).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "No updates yet";
+}
+
+function renderUser() {
+  $("addBtn").hidden = !canEdit();
+  $("editorsBtn").hidden = !isAdmin();
+  if (user) {
+    const role = isAdmin() ? "Admin" : canEdit() ? "Editor" : "View only";
+    $("userBox").innerHTML = `<span>${esc(user.email)} · <b>${role}</b></span><button class="btn btn-light" id="logoutBtn">Logout</button>`;
+    $("logoutBtn").onclick = () => api.signOut();
+  } else {
+    $("userBox").innerHTML = `<button class="btn btn-light" id="loginBtn">Login to update</button>`;
+    $("loginBtn").onclick = () => { msg("loginMsg", ""); show("loginModal"); $("loginEmail").focus(); };
+  }
+  render();
+}
+
+/* ---------------- actions ---------------- */
+$("sendLinkBtn").onclick = async () => {
+  const email = $("loginEmail").value.trim().toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(email)) return msg("loginMsg", "Please enter a valid email.");
+  $("sendLinkBtn").disabled = true;
+  try {
+    const r = await api.sendLink(email);
+    if (r === "demo") { show("loginModal", false); }
+    else msg("loginMsg", "Login link sent to " + email + ". Open your email and click the link (check Junk/Spam too).", true);
+  } catch (e) { msg("loginMsg", "Could not send link: " + (e.message || e)); }
+  $("sendLinkBtn").disabled = false;
+};
+
+$("pProg").oninput = () => {
+  $("pProgVal").textContent = $("pProg").value + "%";
+  if ($("pProg").value === "100") $("pStatus").value = "Completed";
+};
+
+function openProject(id) {
+  editingId = id || null;
+  const p = projects.find(x => x.id === id) || { progress: 0, status: "Not Started" };
+  $("projTitle").textContent = id ? "Update project" : "Add project";
+  $("pName").value = p.name || ""; $("pDept").value = p.dept || ""; $("pLead").value = p.lead || "";
+  $("pStart").value = p.start || ""; $("pDeadline").value = p.deadline || "";
+  $("pProg").value = p.progress || 0; $("pProgVal").textContent = (p.progress || 0) + "%";
+  $("pStatus").value = p.status || "Not Started"; $("pNote").value = p.note || "";
+  $("delBtn").hidden = !(id && isAdmin());
+  msg("projMsg", ""); show("projModal");
+}
+$("addBtn").onclick = () => openProject();
+
+$("saveBtn").onclick = async () => {
+  const p = {
+    name: $("pName").value.trim(), dept: $("pDept").value.trim(), lead: $("pLead").value.trim(),
+    start: $("pStart").value, deadline: $("pDeadline").value, progress: +$("pProg").value,
+    status: $("pStatus").value, note: $("pNote").value.trim(),
+    updatedBy: user.email, updatedAt: new Date().toISOString()
+  };
+  if (!p.name || !p.lead || !p.deadline) return msg("projMsg", "Please fill project name, responsible person and deadline.");
+  if (editingId) p.id = editingId;
+  $("saveBtn").disabled = true;
+  try { await api.save(p); show("projModal", false); }
+  catch (e) { msg("projMsg", "Could not save: " + (e.code === "permission-denied" ? "you don't have edit access." : e.message)); }
+  $("saveBtn").disabled = false;
+};
+
+$("delBtn").onclick = async () => {
+  if (!editingId) return;
+  const p = projects.find(x => x.id === editingId);
+  if (!confirm(`Delete "${p?.name}"? This cannot be undone.`)) return;
+  try { await api.remove(editingId); show("projModal", false); } catch (e) { msg("projMsg", e.message); }
+};
+
+function renderEditors() {
+  $("edList").innerHTML = `<li><span>${esc(ADMIN)}</span><b style="font-size:12px;color:var(--accent)">Admin</b></li>` +
+    editors.filter(e => e !== ADMIN).map(e => `<li><span>${esc(e)}</span><button class="btn btn-danger" style="padding:4px 10px;font-size:12px" data-rm="${esc(e)}">Remove</button></li>`).join("");
+  $("edList").querySelectorAll("[data-rm]").forEach(b => b.onclick = async () => {
+    if (confirm("Remove access for " + b.dataset.rm + "?")) await api.removeEditor(b.dataset.rm);
+  });
+}
+$("editorsBtn").onclick = () => { msg("edMsg", ""); renderEditors(); show("edModal"); };
+$("edAddBtn").onclick = async () => {
+  const email = $("edEmail").value.trim().toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(email)) return msg("edMsg", "Please enter a valid email.");
+  $("edAddBtn").disabled = true;
+  try { await api.addEditor(email); $("edEmail").value = ""; msg("edMsg", "Access given. A login link has been emailed to " + email + ".", true); }
+  catch (e) { msg("edMsg", "Could not add: " + e.message); }
+  $("edAddBtn").disabled = false;
+};
+
+$("search").oninput = render;
+
+/* ---------------- start ---------------- */
+api.onProjects(list => { projects = list; render(); });
+api.onUser(u => {
+  user = u;
+  if (u) api.onEditors(list => { editors = list.map(e => e.toLowerCase()); renderUser(); if ($("edModal").classList.contains("show")) renderEditors(); });
+  else editors = [];
+  renderUser();
+});
+</script>
+</body>
+</html>
