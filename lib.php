@@ -247,6 +247,7 @@ function page_head(string $title, string $active = '') {
   <?php endif; ?>
 </header>
 <main class="wrap">
+<?php if (DB_TEMP && is_admin()): ?><div class="flash warn"><b>Temporary storage:</b> data is kept only until the server restarts. Add the MySQL details (DB_HOST, DB_NAME, DB_USER, DB_PASS) in Render → Environment to make it permanent.</div><?php endif; ?>
 <?php foreach (flash() as [$t, $m]): ?><div class="flash <?= h($t) ?>"><?= $m ?></div><?php endforeach;
 }
 function page_foot() { ?>

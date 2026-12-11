@@ -5,7 +5,10 @@
    ============================================================= */
 
 // ---- Database (from your fast-page control panel → MySQL) ----
-define('DB_DRIVER', getenv('DB_DRIVER') ?: 'mysql');          // 'mysql' on the server ('sqlite' only for local testing)
+// Falls back to built-in temporary storage until real MySQL details are entered
+$__h = getenv('DB_HOST') ?: ''; $__p = getenv('DB_PASS') ?: '';
+define('DB_TEMP', getenv('DB_DRIVER') === 'sqlite' || (getenv('RENDER') && ($__h === '' || str_starts_with($__h, 'ENTER_') || $__p === '' || str_starts_with($__p, 'ENTER_'))));
+define('DB_DRIVER', DB_TEMP ? 'sqlite' : (getenv('DB_DRIVER') ?: 'mysql'));          // 'mysql' on the server ('sqlite' only for local testing)
 define('DB_HOST',   getenv('DB_HOST') ?: 'localhost');      // e.g. sql123.fast-page.org
 define('DB_PORT',   getenv('DB_PORT') ?: '3306');
 define('DB_SSL',    getenv('DB_SSL') ?: '0');            // '1' for cloud MySQL that requires SSL (Aiven, TiDB, etc.)
