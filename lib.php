@@ -299,7 +299,7 @@ function page_head(string $title, string $active = '') {
 <meta name="description" content="Live status of every ADYPU project: progress, responsible person, deadline and photos.">
 <link rel="icon" href="assets/img/crest.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/pulse.css?v=7">
+<link rel="stylesheet" href="assets/pulse.css?v=8">
 <script>try{if(localStorage.getItem('pp-theme')==='dark')document.documentElement.dataset.theme='dark'}catch(e){}</script>
 </head><body>
 <header class="top">
