@@ -17,5 +17,5 @@ export const firebaseConfig = {
 export const ADMIN_EMAIL = "associatedeanacademic@adypu.edu.in";
 
 // 3) Titles shown on the page.
-export const SITE_TITLE = "Project Status Dashboard";
+export const SITE_TITLE = "ADYPU Project Status";
 export const SITE_SUBTITLE = "Ajeenkya D Y Patil University, Pune";
