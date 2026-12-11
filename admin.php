@@ -1,5 +1,6 @@
 <?php
 require __DIR__ . '/lib.php';
+require_once __DIR__ . '/demo.php';
 $u = require_login();
 if (!is_admin()) go('index.php');
 $tab = $_GET['tab'] ?? 'projects';
@@ -68,24 +69,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             [$owner, $note] = create_person($_POST['new_owner_name'] ?: $_POST['new_owner_email'], $_POST['new_owner_email'], 'member', $_POST['school'] ?? '', $_POST['new_owner_desg'] ?? '');
         }
         $data = [trim($_POST['title']), trim($_POST['description'] ?? ''), $_POST['school'] ?? '', $_POST['category'] ?? '', $_POST['priority'] ?? 'Medium',
-                 $owner ?: null, $_POST['start_date'] ?: today(), $_POST['deadline'] ?: null, trim($_POST['budget'] ?? '')];
+                 $owner ?: null, $_POST['start_date'] ?: today(), $_POST['deadline'] ?: null, trim($_POST['budget'] ?? ''), ($_POST['expected_date'] ?? '') ?: null];
         if ($pid) {
-            q('UPDATE pp_projects SET title=?, description=?, school=?, category=?, priority=?, owner_id=?, start_date=?, deadline=?, budget=?, updated_at=? WHERE id=?', [...$data, now(), $pid]);
+            q('UPDATE pp_projects SET title=?, description=?, school=?, category=?, priority=?, owner_id=?, start_date=?, deadline=?, budget=?, expected_date=?, updated_at=? WHERE id=?', [...$data, now(), $pid]);
         } else {
             $n = (int)(one('SELECT COUNT(*) c FROM pp_projects')['c'] ?? 0) + 1;
             $code = 'PRJ-' . date('y') . '-' . str_pad((string)$n, 3, '0', STR_PAD_LEFT);
-            q('INSERT INTO pp_projects (title,description,school,category,priority,owner_id,start_date,deadline,budget,code,status,progress,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)',
+            q('INSERT INTO pp_projects (title,description,school,category,priority,owner_id,start_date,deadline,budget,expected_date,code,status,progress,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)',
               [...$data, $code, 'Not started', $u['id'], now(), now()]);
             $pid = (int) db()->lastInsertId();
         }
         q('DELETE FROM pp_members WHERE project_id=?', [$pid]);
         foreach ((array)($_POST['members'] ?? []) as $mid) if ((int)$mid && (int)$mid !== $owner) q('INSERT INTO pp_members (project_id,user_id) VALUES (?,?)', [$pid, (int)$mid]);
-        foreach (preg_split('/\r?\n/', $_POST['milestones'] ?? '') as $i => $line) {
+        foreach (preg_split('/\r?\n/', $_POST['tasks'] ?? '') as $i => $line) {
             $c = array_map('trim', explode('|', $line)); if ($c[0] === '') continue;
-            $due = isset($c[1]) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $c[1]) ? $c[1] : null;
-            q('INSERT INTO pp_milestones (project_id,title,due_date,weight,sort) VALUES (?,?,?,?,?)', [$pid, $c[0], $due, max(1, (int)($c[2] ?? 1)), $i]);
+            $due = isset($c[2]) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $c[2]) ? $c[2] : null;
+            q('INSERT INTO pp_tasks (project_id,title,assignee,due_date,expected_date,status,progress,sort,updated_at,updated_by) VALUES (?,?,?,?,?,?,0,?,?,?)',
+              [$pid, $c[0], $c[1] ?? '', $due, $due, 'Not started', $i, now(), $u['id']]);
         }
-        if (($np = sync_progress_from_milestones($pid)) !== null) q('UPDATE pp_projects SET progress=? WHERE id=?', [$np, $pid]);
+        if (($np = sync_progress_from_tasks($pid)) !== null) q('UPDATE pp_projects SET progress=? WHERE id=?', [$np, $pid]);
         flash('Project saved. ' . $note);
         go('project.php?id=' . $pid);
     }
@@ -99,6 +101,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         nudge((int)$_POST['pid']) ? flash('Reminder emailed.') : flash('Reminder could not be sent: ' . h($GLOBALS['mail_error']), 'warn');
         go($_SERVER['HTTP_REFERER'] ?? 'index.php');
     }
+    if ($act === 'remove_demo') { $n = remove_demo(); flash("Demo data removed ($n sample projects)."); go('admin.php'); }
     if ($act === 'nudge_quiet') {
         $sent = 0;
         foreach (all("SELECT * FROM pp_projects WHERE status<>'Completed' AND owner_id IS NOT NULL") as $p) if (analyse($p)['stale'] && nudge((int)$p['id'], 'bulk')) $sent++;
@@ -120,7 +123,9 @@ page_head('Admin', 'admin');
 <?php if ($tab === 'projects'): $list = all('SELECT p.*, o.name owner_name, (SELECT MAX(created_at) FROM pp_nudges n WHERE n.project_id=p.id) last_nudge FROM pp_projects p LEFT JOIN pp_users o ON o.id=p.owner_id ORDER BY p.created_at DESC'); ?>
 <div class="card table-card">
   <div class="card-head"><h3>All projects</h3>
-    <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="nudge_quiet"><button class="btn-ghost" onclick="return confirm('Email a reminder to everyone whose project has had no update for <?= STALE_DAYS ?>+ days?')">✉ Remind all quiet projects</button></form></div>
+    <div class="row-end">
+    <?php if (one("SELECT id FROM pp_projects WHERE code LIKE 'DEMO-%'")): ?><form method="post" onsubmit="return confirm('Remove all sample (demo) projects and people? Your own data is not touched.')"><?= csrf_field() ?><input type="hidden" name="action" value="remove_demo"><button class="btn-ghost">🧹 Remove demo data</button></form><?php endif; ?>
+    <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="nudge_quiet"><button class="btn-ghost" onclick="return confirm('Email a reminder to everyone whose project has had no update for <?= STALE_DAYS ?>+ days?')">✉ Remind all quiet projects</button></form></div></div>
   <table class="grid">
     <thead><tr><th>Code</th><th>Project</th><th>Responsible</th><th>Deadline</th><th>Status</th><th>Last reminder</th><th></th></tr></thead>
     <tbody><?php foreach ($list as $p): ?>
@@ -144,7 +149,8 @@ page_head('Admin', 'admin');
   <label>Priority<select name="priority"><?php foreach (['High', 'Medium', 'Low'] as $s): ?><option <?= ($edit['priority'] ?? 'Medium') === $s ? 'selected' : '' ?>><?= $s ?></option><?php endforeach; ?></select></label>
   <label>Budget (optional)<input name="budget" placeholder="₹" value="<?= h($edit['budget'] ?? '') ?>"></label>
   <label>Start date<input type="date" name="start_date" value="<?= h($edit['start_date'] ?? today()) ?>"></label>
-  <label>Expected deadline *<input type="date" name="deadline" required value="<?= h($edit['deadline'] ?? '') ?>"></label>
+  <label>🎯 Deadline *<input type="date" name="deadline" required value="<?= h($edit['deadline'] ?? '') ?>"></label>
+  <label>🏁 Expected completion<input type="date" name="expected_date" value="<?= h($edit['expected_date'] ?? '') ?>"></label>
   <fieldset class="span2"><legend>Responsible person</legend>
     <label>Choose existing<select name="owner_id" id="ownerSel"><option value="0">— New person (login will be emailed) —</option>
       <?php foreach ($people as $pp): if (!$pp['active']) continue; ?><option value="<?= $pp['id'] ?>" <?= ($edit['owner_id'] ?? -1) == $pp['id'] ? 'selected' : '' ?>><?= h($pp['name']) ?> · <?= h($pp['email']) ?></option><?php endforeach; ?></select></label>
@@ -156,9 +162,9 @@ page_head('Admin', 'admin');
   <label class="span2">Team members (can also post updates)
     <select name="members[]" multiple size="5"><?php foreach ($people as $pp): if (!$pp['active']) continue; ?><option value="<?= $pp['id'] ?>" <?= in_array($pp['id'], $editMembers) ? 'selected' : '' ?>><?= h($pp['name']) ?></option><?php endforeach; ?></select>
     <small class="muted">Hold Ctrl / Cmd to pick several.</small></label>
-  <label class="span2"><?= $edit ? 'Add more milestones' : 'Milestones (optional)' ?> — one per line: <code>Title | YYYY-MM-DD | weight</code>
-    <textarea name="milestones" rows="4" placeholder="Requirement finalised | 2027-01-10 | 1&#10;Vendor work order | 2027-01-25 | 2&#10;Installation & handover | 2027-02-28 | 3"></textarea>
-    <small class="muted">With milestones, completion % is calculated automatically when they are ticked.</small></label>
+  <label class="span2"><?= $edit ? 'Add more tasks' : 'Tasks (optional)' ?> — one per line: <code>Task | Assigned to | Due date YYYY-MM-DD</code>
+    <textarea name="tasks" rows="4" placeholder="Finalise requirements | Dr. Priya Shah | 2027-01-10&#10;Issue work order | Mrs. Kavita Rao | 2027-01-25&#10;Installation & handover | Mr. Sagar More | 2027-02-28"></textarea>
+    <small class="muted">The incharge can add and update tasks later on the project page. Project % = average of task progress.</small></label>
   <div class="span2 row-end"><a class="btn-ghost" href="admin.php">Cancel</a><button class="btn-red">Save project</button></div>
 </form>
 

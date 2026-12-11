@@ -34,8 +34,20 @@ function ensure_schema(PDO $pdo): void {
         $pdo->exec("CREATE TABLE pp_photos (id $pk, project_id INT NOT NULL, update_id INT, user_id INT, mime VARCHAR(30) DEFAULT 'image/jpeg',
             data $big, caption VARCHAR(200) DEFAULT '', created_at VARCHAR(19))$eng");
     }
-    try { $pdo->query('SELECT 1 FROM pp_users LIMIT 1'); return; } catch (Throwable $e) {}
-    $sql = [
+    $fresh = false;
+    try { $pdo->query('SELECT 1 FROM pp_users LIMIT 1'); } catch (Throwable $e) { $fresh = true; }
+    if ($fresh) foreach (base_schema($pk, $eng) as $q) $pdo->exec($q);
+    try { $pdo->query('SELECT 1 FROM pp_tasks LIMIT 1'); } catch (Throwable $e) {
+        $pdo->exec("CREATE TABLE pp_tasks (id $pk, project_id INT NOT NULL, title VARCHAR(200) NOT NULL, assignee VARCHAR(120) DEFAULT '',
+            due_date VARCHAR(10), expected_date VARCHAR(10), status VARCHAR(20) DEFAULT 'Not started', progress INT DEFAULT 0,
+            note VARCHAR(300) DEFAULT '', sort INT DEFAULT 0, updated_at VARCHAR(19), updated_by INT)$eng");
+    }
+    try { $pdo->query('SELECT expected_date FROM pp_projects LIMIT 1'); } catch (Throwable $e) {
+        $pdo->exec('ALTER TABLE pp_projects ADD COLUMN expected_date VARCHAR(10)');
+    }
+}
+function base_schema(string $pk, string $eng): array {
+    return [
         "CREATE TABLE pp_users (id $pk, name VARCHAR(120) NOT NULL, email VARCHAR(160) NOT NULL UNIQUE,
             role VARCHAR(10) NOT NULL DEFAULT 'member', school VARCHAR(80) DEFAULT '', designation VARCHAR(120) DEFAULT '',
             phone VARCHAR(30) DEFAULT '', password_hash VARCHAR(255) DEFAULT '', must_change INT DEFAULT 1,
@@ -44,7 +56,7 @@ function ensure_schema(PDO $pdo): void {
             school VARCHAR(80) DEFAULT '', category VARCHAR(60) DEFAULT '', priority VARCHAR(10) DEFAULT 'Medium',
             owner_id INT, start_date VARCHAR(10), deadline VARCHAR(10), budget VARCHAR(40) DEFAULT '',
             status VARCHAR(20) DEFAULT 'Not started', progress INT DEFAULT 0, created_by INT,
-            created_at VARCHAR(19), updated_at VARCHAR(19), last_update_at VARCHAR(19), completed_at VARCHAR(19))$eng",
+            created_at VARCHAR(19), updated_at VARCHAR(19), last_update_at VARCHAR(19), completed_at VARCHAR(19), expected_date VARCHAR(10))$eng",
         "CREATE TABLE pp_members (project_id INT NOT NULL, user_id INT NOT NULL, PRIMARY KEY (project_id, user_id))$eng",
         "CREATE TABLE pp_milestones (id $pk, project_id INT NOT NULL, title VARCHAR(200) NOT NULL, due_date VARCHAR(10),
             weight INT DEFAULT 1, done INT DEFAULT 0, done_at VARCHAR(19), sort INT DEFAULT 0)$eng",
@@ -53,7 +65,6 @@ function ensure_schema(PDO $pdo): void {
             link VARCHAR(300) DEFAULT '', created_at VARCHAR(19))$eng",
         "CREATE TABLE pp_nudges (id $pk, project_id INT NOT NULL, sent_by INT, kind VARCHAR(20), created_at VARCHAR(19))$eng",
     ];
-    foreach ($sql as $q) $pdo->exec($q);
 }
 
 function q(string $sql, array $p = []): PDOStatement { $s = db()->prepare($sql); $s->execute($p); return $s; }
@@ -197,6 +208,10 @@ function analyse(array $p, ?array $history = null): array {
         $a['forecast'] = date('Y-m-d', $f);
         if ($dl) $a['slip'] = (int) round(($f - $dl) / 86400);
     }
+    // Expected completion: the date the incharge gave, else the forecast from progress speed
+    $a['expected'] = !empty($p['expected_date']) ? $p['expected_date'] : $a['forecast'];
+    $a['exp_manual'] = !empty($p['expected_date']);
+    $a['exp_slip'] = ($a['expected'] && $dl && !$done) ? (int) round((strtotime($a['expected']) - $dl) / 86400) : null;
     $last = $p['last_update_at'] ?: $p['created_at'];
     $a['stale'] = !$done && $last && (time() - strtotime($last)) > STALE_DAYS * 86400;
 
@@ -204,7 +219,7 @@ function analyse(array $p, ?array $history = null): array {
     $hscore = 100;
     if ($a['gap'] !== null && $a['gap'] < 0) { $pen = min(40, (int) round(-$a['gap'] * 0.8)); $hscore -= $pen; if ($pen >= 8) $a['reasons'][] = abs($a['gap']) . ' pts behind the clock'; }
     if ($a['overdue']) { $hscore -= 25; $a['reasons'][] = 'Overdue by ' . abs($a['days_left']) . ' d'; }
-    elseif ($a['slip'] !== null && $a['slip'] > 3) { $hscore -= min(20, $a['slip']); $a['reasons'][] = 'Forecast slips ' . $a['slip'] . ' d'; }
+    elseif ($a['exp_slip'] !== null && $a['exp_slip'] > 3) { $hscore -= min(20, $a['exp_slip']); $a['reasons'][] = 'Expected ' . $a['exp_slip'] . ' d after deadline'; }
     if ($p['status'] === 'Blocked') { $hscore -= 20; $a['reasons'][] = 'Blocked'; }
     if ($p['status'] === 'At risk') { $hscore -= 10; $a['reasons'][] = 'Marked at risk'; }
     if ($a['stale']) { $hscore -= 15; $a['reasons'][] = 'No update for ' . STALE_DAYS . '+ d'; }
@@ -212,6 +227,33 @@ function analyse(array $p, ?array $history = null): array {
     $a['health'] = max(0, min(100, $hscore));
     $a['signal'] = $a['health'] >= 75 ? 'healthy' : ($a['health'] >= 50 ? 'watch' : 'critical');
     return $a;
+}
+
+const TASK_STATUSES = ['Not started', 'In progress', 'Blocked', 'Done'];
+function task_class(string $s): string { return ['Not started' => 'st-idle', 'In progress' => 'st-ok', 'Blocked' => 'st-bad', 'Done' => 'st-done'][$s] ?? 'st-idle'; }
+/* Project progress = average of its task progress (Done counts as 100). */
+function sync_progress_from_tasks(int $pid): ?int {
+    $t = all('SELECT progress, status FROM pp_tasks WHERE project_id=?', [$pid]);
+    if (!$t) return null;
+    return (int) round(array_sum(array_map(fn($x) => $x['status'] === 'Done' ? 100 : (int)$x['progress'], $t)) / count($t));
+}
+function task_counts(): array {   // project_id => [done, total]
+    $o = [];
+    foreach (all("SELECT project_id, COUNT(*) n, SUM(CASE WHEN status='Done' THEN 1 ELSE 0 END) d FROM pp_tasks GROUP BY project_id") as $r) $o[$r['project_id']] = [(int)$r['d'], (int)$r['n']];
+    return $o;
+}
+function date_pair(array $p, array $a, bool $short = false): string {
+    $f = $short ? 'd M' : 'd M Y';
+    $dl = $p['deadline'] ? date($f, strtotime($p['deadline'])) : '—';
+    if ($p['status'] === 'Completed') {
+        $c = $p['completed_at'] ? date($f, strtotime($p['completed_at'])) : '✓';
+        return '<span class="dp"><i>🎯 Deadline</i><b>' . $dl . '</b></span><span class="dp ok"><i>✅ Completed</i><b>' . $c . '</b></span>';
+    }
+    $exp = $a['expected'] ? date($f, strtotime($a['expected'])) : 'Not set';
+    $cls = $a['exp_slip'] === null ? '' : ($a['exp_slip'] > 0 ? 'bad' : 'ok');
+    $tip = $a['exp_slip'] === null ? '' : ($a['exp_slip'] > 0 ? $a['exp_slip'] . ' days after deadline' : 'on or before deadline');
+    $src = $a['exp_manual'] ? 'given by incharge' : ($a['expected'] ? 'estimated from progress' : '');
+    return '<span class="dp"><i>🎯 Deadline</i><b>' . $dl . '</b></span><span class="dp ' . $cls . '" title="' . h(trim("$src · $tip", ' ·')) . '"><i>🏁 Expected</i><b>' . $exp . '</b></span>';
 }
 
 /* Re-compute progress from weighted milestones (if any). */
@@ -257,7 +299,7 @@ function page_head(string $title, string $active = '') {
 <meta name="description" content="Live status of every ADYPU project: progress, responsible person, deadline and photos.">
 <link rel="icon" href="assets/img/crest.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/pulse.css?v=5">
+<link rel="stylesheet" href="assets/pulse.css?v=7">
 <script>try{if(localStorage.getItem('pp-theme')==='dark')document.documentElement.dataset.theme='dark'}catch(e){}</script>
 </head><body>
 <header class="top">
@@ -280,5 +322,5 @@ function page_head(string $title, string $active = '') {
 function page_foot() { ?>
 </main>
 <a class="compass" href="<?= h(DAYBOOK_URL) ?>"><span>⟵</span><span><small>Back to</small>ADYPU Daybook</span></a>
-<script src="assets/pulse.js?v=3"></script></body></html><?php
+<script src="assets/pulse.js?v=6"></script></body></html><?php
 }

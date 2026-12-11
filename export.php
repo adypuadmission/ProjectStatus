@@ -9,12 +9,12 @@ header('Content-Disposition: attachment; filename="ADYPU_Project_Status_' . date
 $out = fopen('php://output', 'w');
 fwrite($out, "\xEF\xBB\xBF"); // Excel-friendly UTF-8
 fputcsv($out, ['Code', 'Project', 'School', 'Category', 'Priority', 'Responsible', 'Email', 'Start', 'Deadline', 'Status', 'Completion %',
-               'Days left', 'Time used %', 'Forecast finish', 'Forecast slip (days)', 'Health', 'Health reasons', 'Last update', 'Latest note', 'Latest blocker']);
+               'Days left', 'Expected completion', 'Time used %', 'Forecast finish', 'Forecast slip (days)', 'Health', 'Health reasons', 'Last update', 'Latest note', 'Latest blocker']);
 foreach ($rows as $p) {
     $a = analyse($p);
     $last = one('SELECT note, blockers FROM pp_updates WHERE project_id=? ORDER BY created_at DESC LIMIT 1', [$p['id']]);
     fputcsv($out, [$p['code'], $p['title'], $p['school'], $p['category'], $p['priority'], $p['owner_name'], $p['owner_email'], $p['start_date'], $p['deadline'],
-        $p['status'], $p['progress'], $a['days_left'], $a['time_used'], $a['forecast'], $a['slip'], $a['health'], implode('; ', $a['reasons']),
+        $p['status'], $p['progress'], $a['days_left'], $a['expected'], $a['time_used'], $a['forecast'], $a['slip'], $a['health'], implode('; ', $a['reasons']),
         $p['last_update_at'], $last['note'] ?? '', $last['blockers'] ?? '']);
 }
 fclose($out);

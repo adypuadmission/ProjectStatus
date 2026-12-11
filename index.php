@@ -2,7 +2,9 @@
 require __DIR__ . '/lib.php';
 $u = user();
 if ($u && $u['must_change']) go('account.php');
-$view = in_array($_GET['view'] ?? '', ['table', 'runway', 'board'], true) ? $_GET['view'] : 'cards';
+require_once __DIR__ . '/demo.php';
+seed_demo_if_fresh();
+$view = in_array($_GET['view'] ?? '', ['table', 'people', 'runway', 'board'], true) ? $_GET['view'] : 'cards';
 
 /* ---------- filters ---------- */
 $f = ['school' => $_GET['school'] ?? '', 'status' => $_GET['status'] ?? '', 'owner' => $_GET['owner'] ?? '',
@@ -58,6 +60,7 @@ $attention = array_slice($attention, 0, 6);
 
 $owners = all("SELECT DISTINCT o.id, o.name FROM pp_projects p JOIN pp_users o ON o.id=p.owner_id ORDER BY o.name");
 $covers = cover_photos();
+$tc = task_counts();
 $wall = all('SELECT ph.id, ph.caption, ph.created_at, p.id pid, p.title, us.name uname FROM pp_photos ph JOIN pp_projects p ON p.id=ph.project_id LEFT JOIN pp_users us ON us.id=ph.user_id ORDER BY ph.id DESC LIMIT 10');
 $activity = all('SELECT up.*, p.title, p.code, us.name uname FROM pp_updates up JOIN pp_projects p ON p.id=up.project_id LEFT JOIN pp_users us ON us.id=up.user_id'
               . ' ORDER BY up.created_at DESC LIMIT 8');
@@ -81,11 +84,11 @@ function deadline_cell(array $p): string {
 function forecast_cell(array $p): string {
     $a = $p['a'];
     if ($p['status'] === 'Completed') return '<span class="chip ok">Delivered</span>';
-    if (!$a['forecast']) return '<span class="muted small" title="Needs at least two progress updates">Not enough data</span>';
-    if ($a['slip'] === null) return fmt_date($a['forecast']);
-    if ($a['slip'] > 3) return fmt_date($a['forecast']) . '<small class="bad">+' . $a['slip'] . ' d late</small>';
-    if ($a['slip'] < -3) return fmt_date($a['forecast']) . '<small class="ok">' . abs($a['slip']) . ' d early</small>';
-    return fmt_date($a['forecast']) . '<small class="ok">On time</small>';
+    if (!$a['expected']) return '<span class="muted small">Not given yet</span>';
+    $src = $a['exp_manual'] ? '' : ' <small class="muted">(estimated)</small>';
+    if ($a['exp_slip'] === null) return fmt_date($a['expected']) . $src;
+    if ($a['exp_slip'] > 0) return fmt_date($a['expected']) . '<small class="bad">' . $a['exp_slip'] . ' d after deadline</small>';
+    return fmt_date($a['expected']) . '<small class="ok">' . ($a['exp_slip'] < 0 ? abs($a['exp_slip']) . ' d before deadline' : 'On deadline') . '</small>';
 }
 function health_dot(array $a): string {
     $c = ['healthy' => 'ok', 'watch' => 'warn', 'critical' => 'bad', 'done' => 'done'][$a['signal']];
@@ -98,7 +101,7 @@ page_head('Project status', 'dash');
 <!-- ======= toolbar ======= -->
 <form class="toolbar" method="get">
   <div class="seg views">
-    <?php foreach (['cards' => '▦ Cards', 'table' => '☰ Table', 'runway' => '⇢ Timeline', 'board' => '▥ Board'] as $vk => $vl): ?>
+    <?php foreach (['cards' => '▦ Cards', 'people' => '👥 Who does what', 'table' => '☰ Table', 'runway' => '⇢ Timeline', 'board' => '▥ Board'] as $vk => $vl): ?>
       <a href="<?= qs(['view' => $vk === 'cards' ? '' : $vk]) ?>" class="<?= $view === $vk ? 'on' : '' ?>"><?= $vl ?></a>
     <?php endforeach; ?>
   </div>
@@ -182,12 +185,11 @@ page_head('Project status', 'dash');
       <h4><?= h($p['title']) ?></h4>
       <span class="bar"><i style="width:<?= (int)$p['progress'] ?>%"></i><?php if ($a['time_used'] !== null && $p['status'] !== 'Completed'): ?><em style="left:<?= $a['time_used'] ?>%"></em><?php endif; ?></span>
       <div class="pc-meta">
-        <span class="who"><span class="av sm"><?= h(initials($p['owner_name'] ?? '?')) ?></span><span><?= h($p['owner_name'] ?? 'Unassigned') ?></span></span>
-        <?php if ($p['status'] === 'Completed'): ?><span class="due ok">✓ Delivered</span>
-        <?php elseif ($a['days_left'] === null): ?><span class="due">No deadline</span>
-        <?php else: ?><span class="due <?= $a['overdue'] ? 'bad' : ($a['days_left'] <= DUE_SOON_DAYS ? 'warn' : '') ?>" title="Deadline <?= fmt_date($p['deadline']) ?>"><?= $a['overdue'] ? '⚠ ' . abs($a['days_left']) . ' d overdue' : '⏳ ' . $a['days_left'] . ' d left' ?></span><?php endif; ?>
+        <span class="who"><span class="av sm"><?= h(initials($p['owner_name'] ?? '?')) ?></span><span><small class="muted">Incharge</small><?= h($p['owner_name'] ?? 'Unassigned') ?></span></span>
+        <?php if (isset($tc[$p['id']])): ?><span class="due" title="Tasks done / total">✔ <?= $tc[$p['id']][0] ?>/<?= $tc[$p['id']][1] ?> tasks</span><?php endif; ?>
       </div>
-      <div class="pc-foot"><span>📅 <?= fmt_date($p['deadline']) ?></span><span class="<?= $a['stale'] ? 'bad' : '' ?>">Updated <?= ago($p['last_update_at']) ?></span></div>
+      <div class="dates"><?= date_pair($p, $a) ?></div>
+      <div class="pc-foot"><span><?php if ($p['status'] !== 'Completed' && $a['days_left'] !== null): ?><b class="<?= $a['overdue'] ? 'bad' : ($a['days_left'] <= DUE_SOON_DAYS ? 'warn' : '') ?>"><?= $a['overdue'] ? '⚠ ' . abs($a['days_left']) . ' days overdue' : '⏳ ' . $a['days_left'] . ' days left' ?></b><?php endif; ?></span><span class="<?= $a['stale'] ? 'bad' : '' ?>">Updated <?= ago($p['last_update_at']) ?></span></div>
     </div>
   </a>
   <?php endforeach; if (!$projects): ?><div class="card empty" style="grid-column:1/-1">No projects to show yet.<?= is_admin() ? ' <a href="admin.php?tab=project">Add the first project →</a>' : '' ?></div><?php endif; ?>
@@ -234,7 +236,7 @@ page_head('Project status', 'dash');
 <div class="sec-head"><h3>All project status</h3><span class="muted small"><?= count($projects) ?> shown</span></div>
 <div class="card table-card">
 <table class="grid">
-  <thead><tr><th>Project</th><th>Responsible</th><th>Progress</th><th>Status</th><th>Deadline</th><th>Forecast finish</th><th>Health</th><th>Last update</th></tr></thead>
+  <thead><tr><th>Project</th><th>Responsible</th><th>Progress</th><th>Status</th><th>Deadline</th><th>Expected completion</th><th>Health</th><th>Last update</th></tr></thead>
   <tbody>
   <?php foreach ($projects as $p): $a = $p['a']; ?>
     <tr onclick="location='project.php?id=<?= $p['id'] ?>'">
@@ -254,19 +256,51 @@ page_head('Project status', 'dash');
 <p class="hint small muted">Bar = completion · thin marker = share of time used. Health 0–100 combines schedule gap, deadline forecast, status and how recent the last update is (hover for reasons).</p>
 </div>
 
+<?php elseif ($view === 'people'): ?>
+<?php
+$tasks = all('SELECT t.*, p.title ptitle, p.id pid, p.deadline pdeadline, p.status pstatus FROM pp_tasks t JOIN pp_projects p ON p.id=t.project_id ORDER BY t.assignee, t.due_date');
+$who = [];
+foreach ($projects as $p) { $n = $p['owner_name'] ?: 'Unassigned'; $who[$n]['projects'][] = $p; $who[$n]['desg'] = $p['owner_desg'] ?? ''; }
+$visible = array_flip(array_column($projects, 'id'));
+$udesg = array_column(all('SELECT name, designation FROM pp_users'), 'designation', 'name');
+foreach ($tasks as $t) { if (!isset($visible[$t['pid']])) continue; $n = $t['assignee'] ?: 'Unassigned'; $who[$n]['tasks'][] = $t; }
+uksort($who, fn($x, $y) => strcmp(preg_replace('/^(Dr|Prof|Mr|Mrs|Ms)\.?\s+/i', '', $x), preg_replace('/^(Dr|Prof|Mr|Mrs|Ms)\.?\s+/i', '', $y)));
+?>
+<div class="sec-head"><h3>👥 Who is responsible for what</h3><span class="muted small"><?= count($who) ?> people · <?= count($tasks) ?> tasks</span></div>
+<section class="people">
+  <?php foreach ($who as $name => $w): $pr = $w['projects'] ?? []; $ts = $w['tasks'] ?? [];
+    $open = count(array_filter($ts, fn($t) => $t['status'] !== 'Done')); $late = count(array_filter($ts, fn($t) => $t['status'] !== 'Done' && $t['due_date'] && $t['due_date'] < today())); ?>
+  <div class="card person">
+    <div class="ph"><span class="av"><?= h(initials($name)) ?></span><div class="grow"><b><?= h($name) ?></b><small class="muted"><?= h(($w['desg'] ?? '') ?: ($udesg[$name] ?? '')) ?></small></div>
+      <div class="ph-stats"><span><b><?= count($pr) ?></b>incharge</span><span><b><?= $open ?></b>open tasks</span><?php if ($late): ?><span class="bad"><b><?= $late ?></b>late</span><?php endif; ?></div></div>
+    <?php foreach ($pr as $p): $a = $p['a']; ?>
+      <a class="resp proj" href="project.php?id=<?= $p['id'] ?>"><span class="tag">Project incharge</span><span class="grow"><b><?= h($p['title']) ?></b>
+        <span class="bar"><i style="width:<?= (int)$p['progress'] ?>%"></i></span></span>
+        <span class="pill <?= status_class($p['status']) ?>"><?= h($p['status']) ?></span><span class="dates sm"><?= date_pair($p, $a, true) ?></span></a>
+    <?php endforeach; ?>
+    <?php foreach ($ts as $t): $tl = $t['status'] !== 'Done' && $t['due_date'] && $t['due_date'] < today(); $te = $t['expected_date'] && $t['due_date'] && $t['expected_date'] > $t['due_date']; ?>
+      <a class="resp" href="project.php?id=<?= $t['pid'] ?>#tasks"><span class="tag t">Task</span><span class="grow"><b><?= h($t['title']) ?></b><small class="muted">in <?= h($t['ptitle']) ?></small></span>
+        <span class="pill <?= task_class($t['status']) ?>"><?= h($t['status']) ?><?= $t['status'] === 'In progress' ? ' ' . (int)$t['progress'] . '%' : '' ?></span>
+        <span class="dates sm"><span class="dp <?= $tl ? 'bad' : '' ?>"><i>🎯 Due</i><b><?= $t['due_date'] ? date('d M', strtotime($t['due_date'])) : '—' ?></b></span>
+          <span class="dp <?= $t['status'] === 'Done' ? 'ok' : ($te ? 'bad' : '') ?>"><i><?= $t['status'] === 'Done' ? '✅ Done' : '🏁 Expected' ?></i><b><?= $t['expected_date'] ? date('d M', strtotime($t['expected_date'])) : '—' ?></b></span></span></a>
+    <?php endforeach; ?>
+  </div>
+  <?php endforeach; if (!$who): ?><div class="card empty">No projects yet.</div><?php endif; ?>
+</section>
+
 <?php elseif ($view === 'runway'): ?>
 <?php
 $rows = array_values(array_filter($projects, fn($p) => $p['deadline']));
 $min = $max = strtotime(today());
 foreach ($rows as $p) {
     $s = strtotime($p['start_date'] ?: substr($p['created_at'], 0, 10)); $e = strtotime($p['deadline']);
-    $min = min($min, $s); $max = max($max, $e, $p['a']['forecast'] ? strtotime($p['a']['forecast']) : $e);
+    $min = min($min, $s); $max = max($max, $e, $p['a']['expected'] ? strtotime($p['a']['expected']) : $e);
 }
 $min -= 5 * 86400; $max += 10 * 86400; $span = max(1, $max - $min);
 $pct = fn($ts) => round(($ts - $min) / $span * 100, 2);
 ?>
 <div class="card runway">
-  <div class="card-head"><h3>Runway</h3><span class="muted small">bar = planned window · fill = done · ◆ = forecast finish · red line = today</span></div>
+  <div class="card-head"><h3>Runway</h3><span class="muted small">bar = start → deadline · fill = % done · 🎯 deadline · ◆ expected completion (red = late) · red line = today</span></div>
   <div class="rw-scale"><div class="rw-label"></div><div class="rw-track">
     <?php for ($m = strtotime(date('Y-m-01', $min)); $m <= $max; $m = strtotime('+1 month', $m)): if ($m < $min) continue; ?>
       <span style="left:<?= $pct($m) ?>%"><?= date('M y', $m) ?></span>
@@ -278,7 +312,8 @@ $pct = fn($ts) => round(($ts - $min) / $span * 100, 2);
         <span class="rw-today" style="left:<?= $pct(strtotime(today())) ?>%"></span>
         <div class="rw-bar <?= ['healthy' => 'ok', 'watch' => 'warn', 'critical' => 'bad', 'done' => 'done'][$a['signal']] ?>" style="left:<?= $pct($s) ?>%;width:<?= max(0.8, $pct($e) - $pct($s)) ?>%" title="<?= fmt_date(date('Y-m-d', $s)) ?> → <?= fmt_date($p['deadline']) ?>">
           <i style="width:<?= (int)$p['progress'] ?>%"></i><b><?= (int)$p['progress'] ?>%</b></div>
-        <?php if ($a['forecast']): ?><span class="rw-fc <?= ($a['slip'] ?? 0) > 3 ? 'bad' : 'ok' ?>" style="left:<?= $pct(strtotime($a['forecast'])) ?>%" title="Forecast finish <?= fmt_date($a['forecast']) ?>">◆</span><?php endif; ?>
+        <span class="rw-dl" style="left:<?= $pct($e) ?>%" title="Deadline <?= fmt_date($p['deadline']) ?>">🎯</span>
+        <?php if ($a['expected'] && $p['status'] !== 'Completed'): ?><span class="rw-fc <?= ($a['exp_slip'] ?? 0) > 0 ? 'bad' : 'ok' ?>" style="left:<?= $pct(strtotime($a['expected'])) ?>%" title="Expected completion <?= fmt_date($a['expected']) ?>">◆</span><?php endif; ?>
       </div>
     </div>
   <?php endforeach; if (!$rows): ?><p class="empty">No projects with deadlines to plot.</p><?php endif; ?>

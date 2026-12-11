@@ -12,7 +12,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $canEdit) {
     $act = $_POST['action'] ?? '';
     if ($act === 'update') {
         $status = in_array($_POST['status'] ?? '', STATUSES, true) ? $_POST['status'] : $p['status'];
-        $auto = sync_progress_from_milestones($id);
+        $auto = sync_progress_from_tasks($id) ?? sync_progress_from_milestones($id);
         $prog = $auto ?? max(0, min(100, (int)($_POST['progress'] ?? $p['progress'])));
         if ($status === 'Completed') $prog = 100;
         if ($prog === 100 && $status !== 'Completed' && !empty($_POST['mark_done'])) $status = 'Completed';
@@ -25,10 +25,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $canEdit) {
            trim($_POST['help_needed'] ?? ''), trim($_POST['link'] ?? ''), now()]);
         $upId = (int) db()->lastInsertId();
         $nPh = $photos ? save_photos($id, (int)$u['id'], $upId, $photos, trim($_POST['caption'] ?? '')) : 0;
-        q('UPDATE pp_projects SET progress=?, status=?, updated_at=?, last_update_at=?, completed_at=? WHERE id=?',
-          [$prog, $status, now(), now(), $status === 'Completed' ? ($p['completed_at'] ?: now()) : null, $id]);
+        $expd = preg_match('/^\d{4}-\d{2}-\d{2}$/', $_POST['expected_date'] ?? '') ? $_POST['expected_date'] : $p['expected_date'];
+        q('UPDATE pp_projects SET progress=?, status=?, updated_at=?, last_update_at=?, completed_at=?, expected_date=? WHERE id=?',
+          [$prog, $status, now(), now(), $status === 'Completed' ? ($p['completed_at'] ?: now()) : null, $expd, $id]);
         flash('Status update saved' . ($nPh ? " with $nPh photo" . ($nPh > 1 ? 's' : '') : '') . '. Thank you!');
         go("project.php?id=$id");
+    }
+    $dt = fn($v) => preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$v) ? $v : null;
+    if ($act === 'add_task' || $act === 'save_task') {
+        $title = trim($_POST['title'] ?? '');
+        $tst = in_array($_POST['status'] ?? '', TASK_STATUSES, true) ? $_POST['status'] : 'Not started';
+        $tp = $tst === 'Done' ? 100 : max(0, min(100, (int)($_POST['progress'] ?? 0)));
+        $row = [$title, trim($_POST['assignee'] ?? ''), $dt($_POST['due_date'] ?? ''), $dt($_POST['expected_date'] ?? ''), $tst, $tp, trim($_POST['note'] ?? ''), now(), $u['id']];
+        if ($title !== '') {
+            if ($act === 'add_task') q('INSERT INTO pp_tasks (title,assignee,due_date,expected_date,status,progress,note,updated_at,updated_by,project_id,sort) VALUES (?,?,?,?,?,?,?,?,?,?,99)', [...$row, $id]);
+            else q('UPDATE pp_tasks SET title=?,assignee=?,due_date=?,expected_date=?,status=?,progress=?,note=?,updated_at=?,updated_by=? WHERE id=? AND project_id=?', [...$row, (int)$_POST['tid'], $id]);
+            $np = sync_progress_from_tasks($id);
+            q('UPDATE pp_projects SET progress=?, updated_at=?, last_update_at=? WHERE id=?', [$np, now(), now(), $id]);
+            flash('Task saved. Project is now ' . $np . '% complete.');
+        }
+        go("project.php?id=$id#tasks");
+    }
+    if ($act === 'delete_task') {
+        q('DELETE FROM pp_tasks WHERE id=? AND project_id=?', [(int)$_POST['tid'], $id]);
+        $np = sync_progress_from_tasks($id); if ($np !== null) q('UPDATE pp_projects SET progress=? WHERE id=?', [$np, $id]);
+        go("project.php?id=$id#tasks");
     }
     if ($act === 'toggle_ms') {
         $m = one('SELECT * FROM pp_milestones WHERE id=? AND project_id=?', [(int)$_POST['mid'], $id]);
@@ -56,7 +77,9 @@ $last = $hist ? end($hist) : null;
 $photos = all('SELECT id, update_id, caption, created_at FROM pp_photos WHERE project_id=? ORDER BY id DESC', [$id]);
 $photosByUpdate = [];
 foreach ($photos as $ph) if ($ph['update_id']) $photosByUpdate[$ph['update_id']][] = $ph;
-$auto = $ms ? sync_progress_from_milestones($id) : null;
+$tasks = all('SELECT * FROM pp_tasks WHERE project_id=? ORDER BY sort, due_date, id', [$id]);
+$auto = $tasks ? sync_progress_from_tasks($id) : ($ms ? sync_progress_from_milestones($id) : null);
+$names = array_column(all('SELECT name FROM pp_users WHERE active=1 ORDER BY name'), 'name');
 
 /* progress-vs-plan chart */
 function plan_chart(array $p, array $hist): string {
@@ -92,7 +115,8 @@ page_head($p['title']);
     <div class="facts">
       <div><small>Responsible</small><div class="who"><span class="av sm"><?= h(initials($p['owner_name'] ?? '?')) ?></span><div><b><?= h($p['owner_name'] ?? 'Unassigned') ?></b><small class="muted"><?= h($p['owner_desg']) ?></small></div></div></div>
       <div><small>Start</small><b><?= fmt_date($p['start_date']) ?></b></div>
-      <div><small>Expected deadline</small><b><?= fmt_date($p['deadline']) ?></b></div>
+      <div><small>🎯 Deadline</small><b><?= fmt_date($p['deadline']) ?></b></div>
+      <div><small>🏁 Expected completion</small><b class="<?= ($a['exp_slip'] ?? 0) > 0 ? 'bad' : '' ?>"><?= $p['status'] === 'Completed' ? 'Completed ' . fmt_date(substr($p['completed_at'] ?? '', 0, 10) ?: null) : ($a['expected'] ? fmt_date($a['expected']) . ($a['exp_manual'] ? '' : ' <small class="muted">(estimated)</small>') : 'Not given yet') ?></b></div>
       <?php if ($p['budget']): ?><div><small>Budget</small><b><?= h($p['budget']) ?></b></div><?php endif; ?>
       <?php if ($team): ?><div><small>Team</small><b><?= h(implode(', ', array_column($team, 'name'))) ?></b></div><?php endif; ?>
     </div>
@@ -108,7 +132,7 @@ page_head($p['title']);
   <div class="card ins"><small>Health score</small><b class="<?= ['healthy' => 'ok', 'watch' => 'warn', 'critical' => 'bad', 'done' => 'ok'][$a['signal']] ?>"><?= $a['health'] ?><span>/100</span></b><em><?= $a['reasons'] ? h(implode(' · ', $a['reasons'])) : 'No issues found' ?></em></div>
   <div class="card ins"><small>Time used vs work done</small><b><?= $a['time_used'] ?? '—' ?>%<span> vs <?= (int)$p['progress'] ?>%</span></b><em><?= $a['gap'] === null ? 'Set a deadline to compare' : ($a['gap'] >= 0 ? 'Ahead of the clock by ' . $a['gap'] . ' pts' : 'Behind the clock by ' . abs($a['gap']) . ' pts') ?></em></div>
   <div class="card ins"><small>Days to deadline</small><b class="<?= $a['overdue'] ? 'bad' : '' ?>"><?= $a['days_left'] === null ? '—' : ($a['overdue'] ? abs($a['days_left']) . '<span> d overdue</span>' : $a['days_left'] . '<span> d</span>') ?></b><em><?= fmt_date($p['deadline']) ?></em></div>
-  <div class="card ins"><small>Forecast finish</small><b class="<?= ($a['slip'] ?? 0) > 3 ? 'bad' : 'ok' ?>"><?= $p['status'] === 'Completed' ? 'Done' : ($a['forecast'] ? fmt_date($a['forecast']) : '—') ?></b>
+  <div class="card ins"><small>Forecast from progress speed</small><b class="<?= ($a['slip'] ?? 0) > 3 ? 'bad' : 'ok' ?>"><?= $p['status'] === 'Completed' ? 'Done' : ($a['forecast'] ? fmt_date($a['forecast']) : '—') ?></b>
     <em><?= $p['status'] === 'Completed' ? 'Completed ' . fmt_date(substr($p['completed_at'] ?? '', 0, 10) ?: null) : ($a['forecast'] ? ($a['slip'] > 3 ? $a['slip'] . ' days after the deadline' : 'On or before the deadline') . ' · ' . round($a['velocity'], 1) . ' pts/day' : 'Needs two or more updates') ?></em></div>
 </section>
 
@@ -122,11 +146,59 @@ page_head($p['title']);
 </section>
 <?php endif; ?>
 
+<div class="sec-head" id="tasks"><h3>✔ Tasks &amp; who is doing them</h3><span class="muted small"><?php $dn = count(array_filter($tasks, fn($t) => $t['status'] === 'Done')); ?><?= $dn ?> of <?= count($tasks) ?> done<?= $tasks ? ' · project % is the average of task progress' : '' ?></span></div>
+<div class="card table-card">
+  <table class="grid tasks">
+    <thead><tr><th>Task</th><th>Assigned to</th><th>Status</th><th>Progress</th><th>🎯 Due date</th><th>🏁 Expected completion</th><?php if ($canEdit): ?><th></th><?php endif; ?></tr></thead>
+    <tbody>
+    <?php foreach ($tasks as $t): $late = $t['status'] !== 'Done' && $t['due_date'] && $t['due_date'] < today(); $tlate = $t['status'] !== 'Done' && $t['expected_date'] && $t['due_date'] && $t['expected_date'] > $t['due_date']; ?>
+      <tr class="<?= $t['status'] === 'Done' ? 'tdone' : '' ?>">
+        <td><b><?= h($t['title']) ?></b><?= $t['note'] ? '<small class="muted">' . h($t['note']) . '</small>' : '' ?></td>
+        <td><div class="who"><span class="av sm"><?= h(initials($t['assignee'] ?: '?')) ?></span><?= h($t['assignee'] ?: 'Unassigned') ?></div></td>
+        <td><span class="pill <?= task_class($t['status']) ?>"><?= h($t['status']) ?></span></td>
+        <td><div class="prog"><span class="bar"><i style="width:<?= $t['status'] === 'Done' ? 100 : (int)$t['progress'] ?>%"></i></span><b class="mono"><?= $t['status'] === 'Done' ? 100 : (int)$t['progress'] ?>%</b></div></td>
+        <td class="dl <?= $late ? 'bad' : '' ?>"><?= fmt_date($t['due_date']) ?><?= $late ? '<small class="bad">overdue</small>' : '' ?></td>
+        <td class="dl"><?= $t['status'] === 'Done' ? '<span class="chip ok">Done</span>' : fmt_date($t['expected_date']) . ($tlate ? '<small class="bad">after due date</small>' : '') ?></td>
+        <?php if ($canEdit): ?><td><button type="button" class="btn-mini" onclick="this.closest('tr').nextElementSibling.hidden^=1">Edit</button></td><?php endif; ?>
+      </tr>
+      <?php if ($canEdit): ?>
+      <tr class="edit-row" hidden><td colspan="7">
+        <form method="post" class="task-form"><?= csrf_field() ?><input type="hidden" name="action" value="save_task"><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="tid" value="<?= $t['id'] ?>">
+          <label>Task<input name="title" required value="<?= h($t['title']) ?>"></label>
+          <label>Assigned to<input name="assignee" list="people" value="<?= h($t['assignee']) ?>"></label>
+          <label>Status<select name="status"><?php foreach (TASK_STATUSES as $ts): ?><option <?= $t['status'] === $ts ? 'selected' : '' ?>><?= $ts ?></option><?php endforeach; ?></select></label>
+          <label>Progress %<input type="number" name="progress" min="0" max="100" step="5" value="<?= (int)$t['progress'] ?>"></label>
+          <label>Due date<input type="date" name="due_date" value="<?= h($t['due_date']) ?>"></label>
+          <label>Expected completion<input type="date" name="expected_date" value="<?= h($t['expected_date']) ?>"></label>
+          <label class="wide2">Note<input name="note" value="<?= h($t['note']) ?>" placeholder="Short remark (optional)"></label>
+          <div class="row-end"><button class="btn-red">Save task</button></div>
+        </form>
+        <form method="post" onsubmit="return confirm('Delete this task?')" class="del"><?= csrf_field() ?><input type="hidden" name="action" value="delete_task"><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="tid" value="<?= $t['id'] ?>"><button class="btn-mini danger">Delete task</button></form>
+      </td></tr>
+      <?php endif; ?>
+    <?php endforeach; if (!$tasks): ?><tr><td colspan="7" class="empty">No tasks yet.<?= $canEdit ? ' Add the first one below.' : '' ?></td></tr><?php endif; ?>
+    </tbody>
+  </table>
+  <?php if ($canEdit): ?>
+  <form method="post" class="task-form add"><?= csrf_field() ?><input type="hidden" name="action" value="add_task"><input type="hidden" name="id" value="<?= $id ?>">
+    <label>New task<input name="title" required placeholder="e.g. Install projectors"></label>
+    <label>Assigned to<input name="assignee" list="people" placeholder="Name"></label>
+    <label>Status<select name="status"><?php foreach (TASK_STATUSES as $ts): ?><option><?= $ts ?></option><?php endforeach; ?></select></label>
+    <label>Progress %<input type="number" name="progress" min="0" max="100" step="5" value="0"></label>
+    <label>Due date<input type="date" name="due_date"></label>
+    <label>Expected completion<input type="date" name="expected_date"></label>
+    <div class="row-end"><button class="btn-red">+ Add task</button></div>
+  </form>
+  <datalist id="people"><?php foreach ($names as $n): ?><option value="<?= h($n) ?>"><?php endforeach; ?></datalist>
+  <?php endif; ?>
+</div>
+
 <section class="duo wide-left">
   <div class="card">
     <div class="card-head"><h3>Progress vs plan</h3><span class="muted small">dashed = ideal straight line to the deadline</span></div>
     <?= plan_chart($p, $hist) ?>
 
+    <?php if ($ms): ?>
     <h3 id="milestones" class="mt">Milestones <?= $ms ? '<span class="muted small">· progress is calculated from these</span>' : '' ?></h3>
     <ul class="ms">
       <?php foreach ($ms as $m): $late = !$m['done'] && $m['due_date'] && $m['due_date'] < today(); ?>
@@ -142,6 +214,7 @@ page_head($p['title']);
     <form method="post" class="inline-add"><?= csrf_field() ?><input type="hidden" name="action" value="add_ms"><input type="hidden" name="id" value="<?= $id ?>">
       <input name="title" placeholder="Add a milestone…" required><input type="date" name="due" title="Due date"><input type="number" name="weight" value="1" min="1" max="10" title="Weight" class="w-num"><button class="btn-mini">Add</button></form>
     <?php endif; ?>
+    <?php endif; ?>
   </div>
 
   <div class="card">
@@ -150,9 +223,10 @@ page_head($p['title']);
     <form method="post" class="upd" id="updForm"><?= csrf_field() ?><input type="hidden" name="action" value="update"><input type="hidden" name="id" value="<?= $id ?>">
       <div class="step"><span class="num">1</span><div class="grow"><b>How is it going?</b>
         <div class="status-pick"><?php foreach (['On track' => '🟢', 'At risk' => '🟠', 'Blocked' => '🔴', 'On hold' => '⏸', 'Not started' => '⚪', 'Completed' => '✅'] as $s => $ic): ?><label class="pill-radio <?= status_class($s) ?>"><input type="radio" name="status" value="<?= $s ?>" <?= $p['status'] === $s ? 'checked' : '' ?>><span><?= $ic ?> <?= $s ?></span></label><?php endforeach; ?></div></div></div>
-      <div class="step"><span class="num">2</span><div class="grow"><b>How much is done? <span class="mono big-pct" id="pv"><?= $auto ?? (int)$p['progress'] ?>%</span></b>
-        <input type="range" name="progress" min="0" max="100" step="5" value="<?= $auto ?? (int)$p['progress'] ?>" oninput="pv.textContent=this.value+'%'" <?= $ms ? 'disabled' : '' ?>>
-        <?php if ($ms): ?><small class="muted">Calculated from the milestones you tick on the left.</small><?php endif; ?></div></div>
+      <div class="step"><span class="num">2</span><div class="grow"><b>How much is done, and when will it finish? <span class="mono big-pct" id="pv"><?= $auto ?? (int)$p['progress'] ?>%</span></b>
+        <input type="range" name="progress" min="0" max="100" step="5" value="<?= $auto ?? (int)$p['progress'] ?>" oninput="pv.textContent=this.value+'%'" <?= ($tasks || $ms) ? 'disabled' : '' ?>>
+        <?php if ($tasks): ?><small class="muted">Calculated from the tasks above. Update a task to change it.</small><?php elseif ($ms): ?><small class="muted">Calculated from the milestones.</small><?php endif; ?>
+        <label class="exp-in">🏁 When do you expect to complete it?<input type="date" name="expected_date" value="<?= h($p['expected_date'] ?? '') ?>"></label></div></div>
       <div class="step"><span class="num">3</span><div class="grow"><b>What was done? Add a photo if you have one</b>
         <textarea name="note" rows="2" placeholder="One or two lines, e.g. Lab furniture installed, wiring 60% done"></textarea>
         <label class="photo-drop"><input type="file" accept="image/*" multiple data-photos><span>📷 <b>Add photos</b> <small>Camera or gallery, up to 4. Resized automatically.</small></span></label>
